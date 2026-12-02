@@ -141,7 +141,7 @@ final class ClipboardStore: ObservableObject {
                 contentTypeRaw: payload.contentType,
                 payloadData: encoded
             )
-            try commit({ context in
+            try commitHistoryChanges({ context in
                 context.insert(entry)
                 for expired in overflowEntries(in: entries + [entry], limit: historyLimit) { context.delete(expired) }
             }, afterSave: { lastErrorMessage = nil })
@@ -261,7 +261,7 @@ final class ClipboardStore: ObservableObject {
                     userInfo: [NSLocalizedDescriptionKey: "历史条数已满，请提高保留条数后再撤销。"])
             }
             let entry = snapshot.restore(validCategoryIDs: Set(categories.map { $0.id.uuidString }))
-            try commit({ $0.insert(entry) }, afterSave: { lastErrorMessage = nil })
+            try commitHistoryChanges({ $0.insert(entry) }, afterSave: { lastErrorMessage = nil })
             discardDeletionUndo()
             return entry
         } catch {
@@ -314,7 +314,7 @@ final class ClipboardStore: ObservableObject {
             return
         }
         do {
-            try commit({ context in
+            try commitHistoryChanges({ context in
                 for expired in overflow { context.delete(expired) }
             }, afterSave: publish)
         } catch {
@@ -332,7 +332,7 @@ final class ClipboardStore: ObservableObject {
     @discardableResult
     private func saveAndRefresh(_ changes: (ModelContext) throws -> Void, afterSave: () -> Void = {}) -> Bool {
         do {
-            try commit(changes, afterSave: afterSave)
+            try commitHistoryChanges(changes, afterSave: afterSave)
             return true
         } catch {
             lastErrorMessage = "保存本地设置失败：\(error.localizedDescription)"
@@ -341,7 +341,7 @@ final class ClipboardStore: ObservableObject {
     }
 
     /// A single writer for history edits and backup import. Publish preferences only after a durable save.
-    func commit(_ changes: (ModelContext) throws -> Void, afterSave: () -> Void = {}) throws {
+    func commitHistoryChanges(_ changes: (ModelContext) throws -> Void, afterSave: () -> Void = {}) throws {
         guard snapshotIsCurrent else {
             try requireCurrentSnapshot()
             throw NSError(domain: "LocalPaste", code: 5,

@@ -17,6 +17,8 @@ xcodegen generate
 open LocalPaste.xcodeproj
 ```
 
+See the [architecture map and ownership guide](docs/architecture/README.md) for module boundaries and the dependency graph.
+
 The source directory and bundle ID retain LocalPaste for compatibility. Normal app launches can access your daily history and general clipboard; use the isolated regression harness for synthetic testing. Do not run multiple builds with the same bundle ID at once.
 
 ## Validate a change

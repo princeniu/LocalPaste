@@ -4,10 +4,11 @@ repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
 output_dir="${LOCALPASTE_TEST_OUTPUT:-$(mktemp -d /tmp/LocalPasteRegression.XXXXXX)}"
 mkdir -p "$output_dir"
 sdk_dir="$(xcrun --sdk macosx --show-sdk-path)"
+"$repo_dir/scripts/check-architecture.sh" --compile
 sources=()
-for source in "$repo_dir"/LocalPaste/*.swift; do
-    [[ "$source" == */LocalPasteApp.swift ]] || sources+=("$source")
-done
+while IFS= read -r -d '' source; do
+    [[ "$source" == "$repo_dir/LocalPaste/LocalPasteApp.swift" ]] || sources+=("$source")
+done < <(find "$repo_dir/LocalPaste" -type f -name '*.swift' -print0)
 xcrun swiftc -O -module-name LocalPaste -parse-as-library \
     "$repo_dir/Tests/LegacyModels.swift" "$repo_dir/Tests/LegacyFixtureMain.swift" -o "$output_dir/legacy-fixture"
 fixture_dir="$output_dir/legacy-fixture-$(uuidgen)"

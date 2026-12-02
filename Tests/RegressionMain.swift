@@ -103,8 +103,11 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     environment.activate = { _ in }; environment.frontmostPID = { app.processIdentifier }
     environment.schedule = { callbacks.append($0) }
     environment.sendCommandV = { sent.append(board.string(forType: .string) ?? ""); return true }
-    let paste = PasteCoordinator(monitor: monitor, environment: environment)
+    let paste = PasteCoordinator(environment: environment, didWritePasteboard: monitor.suppressChangeCount(upTo:))
+    let countBeforePaste = store.entries.count
     paste.paste(entry: a, plainTextOnly: false, targetApplication: app) { feedback = $0 }
+    monitor.poll()
+    try check(store.entries.count == countBeforePaste, "restoring clipboard data does not recapture the pasted entry")
     paste.paste(entry: b, plainTextOnly: false, targetApplication: app) { _ in }
     try check(callbacks.count == 1 && board.string(forType: .string) == "A", "second paste cannot overwrite in-flight content")
     callbacks.removeFirst()()

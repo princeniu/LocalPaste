@@ -64,8 +64,8 @@ import Foundation
             payloadData: try JSONEncoder().encode(payload))
     }
     let left = try fileEntry("left.txt"), right = try fileEntry("right.txt")
-    try store.commit { $0.insert(left) }
-    try other.commit { $0.insert(right) }
+    try store.commitHistoryChanges { $0.insert(left) }
+    try other.commitHistoryChanges { $0.insert(right) }
     try check(model.previews.preview(for: left).fileNames == ["left.txt"]
               && otherModel.previews.preview(for: right).fileNames == ["right.txt"],
               "independent histories with the same entry ID keep separate card previews")

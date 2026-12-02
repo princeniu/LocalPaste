@@ -70,7 +70,7 @@ extension ClipboardStore {
         guard plan.store === self, revision == plan.revision, historyLimit == plan.previousLimit,
               !hasPendingChanges else { throw BackupError.historyChanged }
         try validateAdditionalCapacity(bytes: plan.entries.reduce(0) { $0 + $1.payloadData.count })
-        try commit({ context in
+        try commitHistoryChanges({ context in
             for category in plan.categories {
                 context.insert(ClipCategory(id: category.id, name: category.name, createdAt: category.createdAt))
             }

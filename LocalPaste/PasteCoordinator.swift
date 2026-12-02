@@ -19,11 +19,11 @@ final class PasteCoordinator {
         }
     }
 
-    private weak var monitor: ClipboardMonitor?
+    private let didWritePasteboard: (Int) -> Void
     private let environment: Environment
 
-    init(monitor: ClipboardMonitor? = nil, environment: Environment = Environment()) {
-        self.monitor = monitor
+    init(environment: Environment = Environment(), didWritePasteboard: @escaping (Int) -> Void = { _ in }) {
+        self.didWritePasteboard = didWritePasteboard
         self.environment = environment
     }
 
@@ -83,11 +83,11 @@ final class PasteCoordinator {
         guard pasteboard.writeObjects(items) else {
             pasteboard.clearContents()
             let restored = previousItems.isEmpty || pasteboard.writeObjects(previousItems)
-            monitor?.suppressChangeCount(upTo: pasteboard.changeCount)
+            didWritePasteboard(pasteboard.changeCount)
             finish(restored ? "复制失败，已恢复原剪贴板。" : "复制失败，原剪贴板恢复也失败；未发送粘贴。")
             return
         }
-        monitor?.suppressChangeCount(upTo: pasteboard.changeCount)
+        didWritePasteboard(pasteboard.changeCount)
         let writtenChangeCount = pasteboard.changeCount
 
         guard environment.isTrusted() else {

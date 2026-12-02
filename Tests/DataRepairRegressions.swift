@@ -37,7 +37,7 @@ import SwiftData
     source.assign(entry, to: personal)
     let archive = try ClipboardBackup.decode(source.backupSnapshot().encoded())
     let target = try makeStore()
-    try target.commit { $0.insert(ClipCategory(id: work.id, name: "Personal", createdAt: work.createdAt)) }
+    try target.commitHistoryChanges { $0.insert(ClipCategory(id: work.id, name: "Personal", createdAt: work.createdAt)) }
     _ = try target.importBackup(target.planImport(archive))
     let restored = target.entries.first { $0.id == entry.id }!
     try check(restored.categoryIDs == [work.id.uuidString] && target.categories.count == 1,
@@ -47,7 +47,7 @@ import SwiftData
     _ = try roundTrip.importBackup(roundTrip.planImport(mergedArchive))
     try check(roundTrip.entries.first?.categoryIDs == [work.id.uuidString],
               "merged category memberships survive another export and import")
-    try target.commit { _ in restored.categoryIDs = [work.id.uuidString, work.id.uuidString] }
+    try target.commitHistoryChanges { _ in restored.categoryIDs = [work.id.uuidString, work.id.uuidString] }
     let repairedArchive = try ClipboardBackup.decode(target.backupSnapshot().encoded())
     try check(repairedArchive.entries.first?.categoryIDs == [work.id],
               "export recovers repeated memberships written by older versions")
@@ -64,7 +64,7 @@ import SwiftData
     let payload = try JSONEncoder().encode(textPayload("legacy metadata fixture"))
     let legacyEntry = ClipboardEntry(title: legacyTitle, contentTypeRaw: "text", payloadData: payload,
                                     categoryIDsData: try JSONEncoder().encode([legacyCategory.id.uuidString]))
-    try metadataStore.commit { context in
+    try metadataStore.commitHistoryChanges { context in
         context.insert(legacyCategory)
         context.insert(legacyEntry)
     }
