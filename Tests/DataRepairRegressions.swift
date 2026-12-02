@@ -37,9 +37,7 @@ import SwiftData
     source.assign(entry, to: personal)
     let archive = try ClipboardBackup.decode(source.backupSnapshot().preparingForExport().encoded())
     let target = try makeStore()
-    target.modelContext.insert(ClipCategory(id: work.id, name: "Personal", createdAt: work.createdAt))
-    try target.persistChanges()
-    target.refresh()
+    try target.commit { $0.insert(ClipCategory(id: work.id, name: "Personal", createdAt: work.createdAt)) }
     _ = try target.importBackup(archive, preview: target.planImport(archive))
     let restored = target.entries.first { $0.id == entry.id }!
     try check(restored.categoryIDs == [work.id.uuidString] && target.categories.count == 1,
@@ -49,9 +47,7 @@ import SwiftData
     _ = try roundTrip.importBackup(mergedArchive, preview: roundTrip.planImport(mergedArchive))
     try check(roundTrip.entries.first?.categoryIDs == [work.id.uuidString],
               "merged category memberships survive another export and import")
-    restored.categoryIDsData = try JSONEncoder().encode([work.id.uuidString, work.id.uuidString])
-    try target.persistChanges()
-    target.refresh()
+    try target.commit { _ in restored.categoryIDs = [work.id.uuidString, work.id.uuidString] }
     let repairedArchive = try ClipboardBackup.decode(target.backupSnapshot().preparingForExport().encoded())
     try check(repairedArchive.entries.first?.categoryIDs == [work.id],
               "export recovers repeated memberships written by older versions")
@@ -64,14 +60,14 @@ import SwiftData
     try check(!metadataStore.renameCategory(shortCategory, to: overlongName) && shortCategory.name == "Short",
               "category renaming uses the same length limit without changing saved data")
     let legacyCategory = ClipCategory(name: overlongName)
-    metadataStore.modelContext.insert(legacyCategory)
     let legacyTitle = String(repeating: "file-fixture, ", count: 1_000)
     let payload = try JSONEncoder().encode(textPayload("legacy metadata fixture"))
     let legacyEntry = ClipboardEntry(title: legacyTitle, contentTypeRaw: "text", payloadData: payload,
                                     categoryIDsData: try JSONEncoder().encode([legacyCategory.id.uuidString]))
-    metadataStore.modelContext.insert(legacyEntry)
-    try metadataStore.persistChanges()
-    metadataStore.refresh()
+    try metadataStore.commit { context in
+        context.insert(legacyCategory)
+        context.insert(legacyEntry)
+    }
     try check(metadataStore.renameCategory(legacyCategory, to: overlongName),
               "unchanged legacy category names remain valid when closing the editor")
     let metadataArchive = try ClipboardBackup.decode(metadataStore.backupSnapshot().preparingForExport().encoded())

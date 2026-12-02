@@ -100,7 +100,7 @@ enum ClipboardPersistence {
             let context = ModelContext(copy)
             for entry in try context.fetch(FetchDescriptor<ClipboardEntry>()) {
                 guard entry.payload != nil,
-                      entry.categoryIDsData.isEmpty || (try? JSONDecoder().decode([String].self, from: entry.categoryIDsData)) != nil else {
+                      (try? entry.decodedCategoryIDs()) != nil else {
                     throw ClipboardPersistenceError.unreadablePayload
                 }
             }

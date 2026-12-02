@@ -15,11 +15,11 @@ final class ClipboardStore: ObservableObject {
     static let pausedKey = "monitorPaused"
     static let excludedApplicationsKey = "excludedApplications"
     static let excludedApplicationsDefaultsVersionKey = "excludedApplicationsDefaultsVersion"
-    static let defaultHistoryLimit = 500
     static let maximumCategoryNameLength = 1_000
     static let storageLimitKey = "storageLimitMB"
 
-    let modelContext: ModelContext
+    private let modelContext: ModelContext
+    var hasPendingChanges: Bool { modelContext.hasChanges }
     private let defaults: UserDefaults
     private let allowsSave: Bool
     private let summaryCache: ClipboardSummaryCache
@@ -49,12 +49,13 @@ final class ClipboardStore: ObservableObject {
         }
 
         func restore(validCategoryIDs: Set<String>) -> ClipboardEntry {
-            let categoryIDs = (try? JSONDecoder().decode([String].self, from: categoryIDsData)) ?? []
-            let retainedIDs = categoryIDs.filter { validCategoryIDs.contains($0) }
-            return ClipboardEntry(id: id, createdAt: createdAt, sourceBundleIdentifier: sourceBundleIdentifier,
+            let entry = ClipboardEntry(id: id, createdAt: createdAt, sourceBundleIdentifier: sourceBundleIdentifier,
                 sourceName: sourceName, title: title, contentTypeRaw: contentTypeRaw, isFavorite: isFavorite,
-                payloadData: payloadData, categoryIDsData: retainedIDs == categoryIDs
-                    ? categoryIDsData : ((try? JSONEncoder().encode(retainedIDs)) ?? Data()))
+                payloadData: payloadData, categoryIDsData: categoryIDsData)
+            let categoryIDs = entry.categoryIDs
+            let retained = categoryIDs.filter(validCategoryIDs.contains)
+            if retained != categoryIDs { entry.categoryIDs = retained }
+            return entry
         }
     }
 
@@ -65,8 +66,7 @@ final class ClipboardStore: ObservableObject {
     @Published var lastErrorMessage: String?
     @Published var storageLimitMB: Int {
         didSet {
-            let bounded = max(ClipboardStoragePolicy.limitRangeMB.lowerBound,
-                min(storageLimitMB, ClipboardStoragePolicy.limitRangeMB.upperBound))
+            let bounded = ClipboardStoragePolicy.bounded(storageLimitMB, in: ClipboardStoragePolicy.limitRangeMB)
             if storageLimitMB != bounded { storageLimitMB = bounded }
             defaults.set(bounded, forKey: Self.storageLimitKey)
         }
@@ -74,17 +74,7 @@ final class ClipboardStore: ObservableObject {
     @Published var isPaused: Bool {
         didSet { defaults.set(isPaused, forKey: Self.pausedKey) }
     }
-    @Published var historyLimit: Int {
-        didSet {
-            let bounded = max(50, min(historyLimit, 5_000))
-            if historyLimit != bounded {
-                historyLimit = bounded
-                return
-            }
-            defaults.set(historyLimit, forKey: Self.historyLimitKey)
-            pruneHistory()
-        }
-    }
+    @Published private(set) var historyLimit: Int
     @Published var excludedApplications: [ExcludedApplication] {
         didSet { saveExcludedApplications() }
     }
@@ -101,17 +91,16 @@ final class ClipboardStore: ObservableObject {
         self.summaryCache = ClipboardSummaryCache(url: cacheURL)
         self.defaults = defaults
         let configuredStorage = defaults.object(forKey: Self.storageLimitKey) as? Int ?? ClipboardStoragePolicy.defaultLimitMB
-        self.storageLimitMB = max(ClipboardStoragePolicy.limitRangeMB.lowerBound,
-            min(configuredStorage, ClipboardStoragePolicy.limitRangeMB.upperBound))
+        self.storageLimitMB = ClipboardStoragePolicy.bounded(configuredStorage, in: ClipboardStoragePolicy.limitRangeMB)
         self.isPaused = defaults.bool(forKey: Self.pausedKey)
-        let configuredLimit = defaults.object(forKey: Self.historyLimitKey) as? Int ?? Self.defaultHistoryLimit
-        self.historyLimit = max(50, min(configuredLimit, 5_000))
+        let configuredLimit = defaults.object(forKey: Self.historyLimitKey) as? Int ?? ClipboardStoragePolicy.defaultHistoryLimit
+        self.historyLimit = ClipboardStoragePolicy.bounded(configuredLimit, in: ClipboardStoragePolicy.historyRange)
         self.excludedApplications = Self.loadExcludedApplications(from: defaults)
         refresh()
     }
 
     @discardableResult
-    func refresh() -> Bool {
+    private func refresh() -> Bool {
         do {
             let entryDescriptor = FetchDescriptor<ClipboardEntry>(sortBy: [SortDescriptor(\ClipboardEntry.createdAt, order: .reverse)])
             let categoryDescriptor = FetchDescriptor<ClipCategory>(sortBy: [SortDescriptor(\ClipCategory.createdAt, order: .forward)])
@@ -157,44 +146,41 @@ final class ClipboardStore: ObservableObject {
             try ClipboardStoragePolicy.validateCapture(bytes: encoded.count)
             try validateAdditionalCapacity(bytes: encoded.count)
             let entry = ClipboardEntry(
+                sourceBundleIdentifier: sourceBundleIdentifier,
+                sourceName: sourceName,
                 title: title,
                 contentTypeRaw: payload.contentType,
                 payloadData: encoded
             )
-            entry.sourceBundleIdentifier = sourceBundleIdentifier
-            entry.sourceName = sourceName
-            modelContext.insert(entry)
-            try persistChanges()
-            lastErrorMessage = nil
-            refresh()
-            pruneHistory()
+            try commit({ context in
+                context.insert(entry)
+                for expired in overflowEntries(in: entries + [entry], limit: historyLimit) { context.delete(expired) }
+            }, afterSave: { lastErrorMessage = nil })
             return entry
         } catch {
-            modelContext.rollback()
-            refresh()
             lastErrorMessage = "保存剪贴板历史失败：\(error.localizedDescription)"
             return nil
         }
     }
 
     func toggleFavorite(_ entry: ClipboardEntry) {
-        entry.isFavorite.toggle()
-        if saveAndRefresh() { pruneHistory() }
+        saveAndRefresh { context in
+            entry.isFavorite.toggle()
+            for expired in overflowEntries(in: entries, limit: historyLimit) { context.delete(expired) }
+        }
     }
 
     @discardableResult
     func addCategory(named name: String) -> ClipCategory? {
         guard let cleaned = validatedCategoryName(name) else { return nil }
         let category = ClipCategory(name: cleaned)
-        modelContext.insert(category)
-        return saveAndRefresh() ? category : nil
+        return saveAndRefresh { $0.insert(category) } ? category : nil
     }
 
     @discardableResult
     func renameCategory(_ category: ClipCategory, to name: String) -> Bool {
         guard let cleaned = validatedCategoryName(name, excluding: category.id) else { return false }
-        category.name = cleaned
-        return saveAndRefresh()
+        return saveAndRefresh { _ in category.name = cleaned }
     }
 
     private func validatedCategoryName(_ name: String, excluding id: UUID? = nil) -> String? {
@@ -217,38 +203,35 @@ final class ClipboardStore: ObservableObject {
 
     func deleteCategory(_ category: ClipCategory) {
         let categoryID = category.id.uuidString
-        for entry in entries where entry.categoryIDs.contains(categoryID) {
-            entry.categoryIDsData = encodeCategoryIDs(entry.categoryIDs.filter { $0 != categoryID })
+        saveAndRefresh { context in
+            for entry in entries where entry.categoryIDs.contains(categoryID) {
+                entry.categoryIDs = entry.categoryIDs.filter { $0 != categoryID }
+            }
+            context.delete(category)
         }
-        modelContext.delete(category)
-        saveAndRefresh()
     }
 
     func assign(_ entry: ClipboardEntry, to category: ClipCategory) {
         var ids = entry.categoryIDs
         let id = category.id.uuidString
         if !ids.contains(id) { ids.append(id) }
-        entry.categoryIDsData = encodeCategoryIDs(ids)
-        saveAndRefresh()
+        saveAndRefresh { _ in entry.categoryIDs = ids }
     }
 
     func remove(_ entry: ClipboardEntry, from category: ClipCategory) {
         let id = category.id.uuidString
-        entry.categoryIDsData = encodeCategoryIDs(entry.categoryIDs.filter { $0 != id })
-        saveAndRefresh()
+        saveAndRefresh { _ in entry.categoryIDs = entry.categoryIDs.filter { $0 != id } }
     }
 
     func delete(_ entry: ClipboardEntry) {
-        modelContext.delete(entry)
-        saveAndRefresh()
+        saveAndRefresh { $0.delete(entry) }
     }
 
     @discardableResult
     func deleteWithUndo(_ entry: ClipboardEntry, at date: Date = Date()) -> Bool {
         guard entries.contains(where: { $0.id == entry.id }) else { return false }
         let snapshot = DeletedEntrySnapshot(entry)
-        modelContext.delete(entry)
-        guard saveAndRefresh() else { return false }
+        guard saveAndRefresh({ $0.delete(entry) }) else { return false }
         lastErrorMessage = nil
         discardDeletionUndo()
         deletedEntry = snapshot
@@ -284,15 +267,10 @@ final class ClipboardStore: ObservableObject {
                     userInfo: [NSLocalizedDescriptionKey: "历史条数已满，请提高保留条数后再撤销。"])
             }
             let entry = snapshot.restore(validCategoryIDs: Set(categories.map { $0.id.uuidString }))
-            modelContext.insert(entry)
-            try persistChanges()
-            lastErrorMessage = nil
-            refresh()
+            try commit({ $0.insert(entry) }, afterSave: { lastErrorMessage = nil })
             discardDeletionUndo()
             return entry
         } catch {
-            modelContext.rollback()
-            refresh()
             lastErrorMessage = "撤销删除失败：\(error.localizedDescription)"
             return nil
         }
@@ -306,10 +284,10 @@ final class ClipboardStore: ObservableObject {
     }
 
     func clearHistory(preservingFavorites: Bool = true) {
-        for entry in entries where !preservingFavorites || !entry.isFavorite {
-            modelContext.delete(entry)
+        let saved = saveAndRefresh { context in
+            for entry in entries where !preservingFavorites || !entry.isFavorite { context.delete(entry) }
         }
-        if saveAndRefresh() { discardDeletionUndo() }
+        if saved { discardDeletionUndo() }
     }
 
     func addExcludedApplication(bundleIdentifier: String, name: String) {
@@ -345,43 +323,62 @@ final class ClipboardStore: ObservableObject {
         summaries[entry.id]?.searchText ?? ""
     }
 
-    private func pruneHistory() {
-        let removable = entries
-            .filter { !$0.isFavorite }
-            .sorted { $0.createdAt < $1.createdAt }
-        let overflow = max(0, removable.count - historyLimit)
-        guard overflow > 0 else { return }
-        for entry in removable.prefix(overflow) {
-            modelContext.delete(entry)
+    func setHistoryLimit(_ proposedLimit: Int) {
+        let limit = ClipboardStoragePolicy.bounded(proposedLimit, in: ClipboardStoragePolicy.historyRange)
+        let publish = {
+            self.historyLimit = limit
+            self.defaults.set(limit, forKey: Self.historyLimitKey)
         }
-        saveAndRefresh()
+        let overflow = overflowEntries(in: entries, limit: limit)
+        if overflow.isEmpty {
+            publish()
+            return
+        }
+        do {
+            try commit({ context in
+                for expired in overflow { context.delete(expired) }
+            }, afterSave: publish)
+        } catch {
+            lastErrorMessage = "保存本地设置失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func overflowEntries(in candidates: [ClipboardEntry], limit: Int) -> [ClipboardEntry] {
+        let ordinary = candidates.filter { !$0.isFavorite }
+        let overflow = ordinary.count - limit
+        guard overflow > 0 else { return [] }
+        return Array(ordinary.sorted { $0.createdAt < $1.createdAt }.prefix(overflow))
     }
 
     @discardableResult
-    private func saveAndRefresh() -> Bool {
+    private func saveAndRefresh(_ changes: (ModelContext) throws -> Void) -> Bool {
         do {
-            try persistChanges()
-            return refresh()
+            return try commit(changes)
         } catch {
-            modelContext.rollback()
-            refresh()
             lastErrorMessage = "保存本地设置失败：\(error.localizedDescription)"
             return false
         }
     }
 
-    func persistChanges() throws {
-        // Some SwiftData runtimes log a read-only save failure without throwing it.
-        guard allowsSave else { throw CocoaError(.fileWriteNoPermission) }
-        try modelContext.save()
-        guard !modelContext.hasChanges else {
-            throw NSError(domain: "LocalPaste", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: "更改尚未写入本地数据库。"])
+    /// A single writer for history edits and backup import. Publish preferences only after a durable save.
+    @discardableResult
+    func commit(_ changes: (ModelContext) throws -> Void, afterSave: () -> Void = {}) throws -> Bool {
+        do {
+            try changes(modelContext)
+            // Some SwiftData runtimes log a read-only save failure without throwing it.
+            guard allowsSave else { throw CocoaError(.fileWriteNoPermission) }
+            try modelContext.save()
+            guard !modelContext.hasChanges else {
+                throw NSError(domain: "LocalPaste", code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "更改尚未写入本地数据库。"])
+            }
+        } catch {
+            modelContext.rollback()
+            refresh()
+            throw error
         }
-    }
-
-    private func encodeCategoryIDs(_ ids: [String]) -> Data {
-        (try? JSONEncoder().encode(ids)) ?? Data()
+        afterSave()
+        return refresh()
     }
 
     private func saveExcludedApplications() {

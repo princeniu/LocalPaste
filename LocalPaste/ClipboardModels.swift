@@ -49,7 +49,12 @@ final class ClipboardEntry {
     }
 
     var categoryIDs: [String] {
-        (try? JSONDecoder().decode([String].self, from: categoryIDsData)) ?? []
+        get { (try? decodedCategoryIDs()) ?? [] }
+        set { categoryIDsData = (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
+
+    func decodedCategoryIDs() throws -> [String] {
+        categoryIDsData.isEmpty ? [] : try JSONDecoder().decode([String].self, from: categoryIDsData)
     }
 }
 

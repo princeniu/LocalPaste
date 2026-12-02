@@ -4,6 +4,21 @@ import SwiftData
 
 @MainActor func testStorageRepairs() throws {
     let store = try makeStore()
+    let preferenceSuite = "ClipmoriRetention.\(UUID())"
+    let preferences = UserDefaults(suiteName: preferenceSuite)!
+    defer { preferences.removePersistentDomain(forName: preferenceSuite) }
+    let container = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    let bounded = ClipboardStore(modelContainer: container, defaults: preferences)
+    bounded.setHistoryLimit(99)
+    for i in 0..<52 { add(bounded, "bounded \(i)") }
+    bounded.setHistoryLimit(-1)
+    try check(preferences.integer(forKey: "historyLimit") == 50 && bounded.entries.count == 50,
+        "an out-of-range retention edit persists its bounded value and prunes ordinary records")
+    bounded.setHistoryLimit(6_000)
+    try check(bounded.historyLimit == 5_000 && preferences.integer(forKey: "historyLimit") == 5_000,
+        "retention edits and saved preferences agree at the upper bound")
+
     let board = namedBoard()
     defer { board.releaseGlobally() }
     let monitor = ClipboardMonitor(store: store, pasteboard: board,

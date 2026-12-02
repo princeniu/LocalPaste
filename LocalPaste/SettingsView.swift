@@ -86,7 +86,8 @@ struct SettingsView: View {
                 }
                 .accessibilityLabel("记录剪贴板历史")
                 .accessibilityValue(store.isPaused ? "已暂停" : "记录中")
-                Stepper(value: $store.historyLimit, in: 50...5_000, step: 50) {
+                Stepper(value: Binding(get: { store.historyLimit }, set: store.setHistoryLimit),
+                        in: ClipboardStoragePolicy.historyRange, step: ClipboardStoragePolicy.historyStep) {
                     HStack {
                         Text("保留条数")
                         Spacer()
@@ -107,7 +108,7 @@ struct SettingsView: View {
                     .accessibilityLabel("已存内容")
                     .accessibilityValue(ByteCountFormatter.string(fromByteCount: Int64(store.storedPayloadBytes), countStyle: .binary))
             } header: { Text("历史") }
-              footer: { Text("收藏会保留。单条内容最多 32 MB；达到容量上限后暂停新增，请清理或提高容量。容量按历史内容计算，不含数据库和缓存开销。") }
+              footer: { Text("收藏会保留。单条内容最多 \(ClipboardStoragePolicy.maximumEntryMB) MB；达到容量上限后暂停新增，请清理或提高容量。容量按历史内容计算，不含数据库和缓存开销。") }
 
             Section("启动与快捷键") {
                 Toggle("登录时启动", isOn: Binding(
