@@ -32,6 +32,17 @@ import SwiftData
     let store = try makeStore()
     let older = add(store, "UX older"), latest = add(store, "UX latest")
     let model = HistoryViewModel(store: store)
+    let beforeFocus = model.scrollToSelectionRequest
+    model.cardFocusChanged(to: older.id)
+    try check(model.selectedID == older.id && model.focusedCardID == older.id
+              && model.scrollToSelectionRequest == beforeFocus && model.scrollToStartRequest == 0,
+              "focusing an unselected card keeps it under the pointer until mouse-up")
+    model.moveSelection(by: -1)
+    try check(model.selectedID == latest.id && model.scrollToSelectionRequest == beforeFocus + 1,
+              "an arrow key still reveals the next card after a focus change")
+    model.cardFocusChanged(to: nil)
+    try check(model.selectedID == latest.id && model.scrollToSelectionRequest == beforeFocus + 1,
+              "leaving card focus preserves selection and the viewport")
     model.select(latest); model.moveSelection(by: -1)
     try check(model.selectedID == latest.id, "left arrow at the newest entry does not wrap to the oldest")
     model.select(older); model.moveSelection(by: 1)

@@ -49,8 +49,9 @@ struct HistoryView: View {
             searchFocused = true
         }
         .onChange(of: focusedEntryID) { _, id in
-            viewModel.focusedCardID = id
-            if let id { viewModel.selectedID = id }
+            // A mouse press focuses the card before the button receives mouse-up.
+            // Keep it under the pointer until the click completes.
+            viewModel.cardFocusChanged(to: id)
         }
         .onChange(of: viewModel.selectedID) { _, id in
             if focusedEntryID != nil {
@@ -278,8 +279,8 @@ struct HistoryView: View {
                     .padding(.vertical, 5)
                     .background(HorizontalWheelSupport())
                 }
-                .onChange(of: viewModel.selectedID) { _, id in
-                    if let id {
+                .onChange(of: viewModel.scrollToSelectionRequest) { _, _ in
+                    if let id = viewModel.selectedID {
                         proxy.scrollTo(id, anchor: id == viewModel.visibleEntries.first?.id ? .leading : .center)
                     }
                 }

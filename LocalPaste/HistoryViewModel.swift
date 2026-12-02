@@ -17,11 +17,12 @@ enum HistoryFilter: Equatable {
 final class HistoryViewModel: ObservableObject {
     @Published var query = "" { didSet { refreshEntries() } }
     @Published var filter: HistoryFilter = .all { didSet { refreshEntries() } }
-    @Published var selectedID: UUID?
+    @Published private(set) var selectedID: UUID?
     @Published var focusedCardID: UUID?
     @Published var previewEntryID: UUID?
     @Published var statusMessage: String?
     @Published private(set) var scrollToStartRequest = 0
+    @Published private(set) var scrollToSelectionRequest = 0
     @Published private(set) var searchFocusRequest = 0
     @Published private(set) var visibleEntries: [ClipboardEntry] = []
     private var storeObservation: AnyCancellable?
@@ -64,11 +65,21 @@ final class HistoryViewModel: ObservableObject {
     func ensureSelection() {
         if let id = previewEntryID, !store.entries.contains(where: { $0.id == id }) { previewEntryID = nil }
         if let selectedID, visibleEntries.contains(where: { $0.id == selectedID }) { return }
-        selectedID = visibleEntries.first?.id
+        revealSelection(visibleEntries.first?.id)
+    }
+
+    func cardFocusChanged(to id: UUID?) {
+        focusedCardID = id
+        if let id { selectedID = id }
     }
 
     func select(_ entry: ClipboardEntry) {
         selectedID = entry.id
+    }
+
+    private func revealSelection(_ id: UUID?) {
+        selectedID = id
+        if id != nil { scrollToSelectionRequest += 1 }
     }
 
     func recordDismissal(at date: Date = Date()) {
@@ -95,16 +106,20 @@ final class HistoryViewModel: ObservableObject {
         guard !items.isEmpty else { return }
         guard let currentID = selectedEntry?.id,
               let currentIndex = items.firstIndex(where: { $0.id == currentID }) else {
-            selectedID = items.first?.id
+            revealSelection(items.first?.id)
             return
         }
         let newIndex = max(0, min(currentIndex + offset, items.count - 1))
-        selectedID = items[newIndex].id
+        revealSelection(items[newIndex].id)
     }
 
     func selectBoundary(first: Bool) {
-        selectedID = first ? visibleEntries.first?.id : visibleEntries.last?.id
-        if first { scrollToStartRequest += 1 }
+        if first {
+            selectedID = visibleEntries.first?.id
+            scrollToStartRequest += 1
+        } else {
+            revealSelection(visibleEntries.last?.id)
+        }
     }
 
     func returnToLatest() {
@@ -119,7 +134,7 @@ final class HistoryViewModel: ObservableObject {
 
     func undoDeletion() {
         guard let entry = store.undoDeletion() else { return }
-        if visibleEntries.contains(where: { $0.id == entry.id }) { select(entry) }
+        if visibleEntries.contains(where: { $0.id == entry.id }) { revealSelection(entry.id) }
         statusMessage = "已恢复"
     }
 
