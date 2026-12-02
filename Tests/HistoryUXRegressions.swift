@@ -40,9 +40,9 @@ import SwiftData
     model.selectBoundary(first: false)
     try check(model.selectedID == older.id && startRequest == 1, "explicit boundary navigation selects the expected ends")
     store.toggleFavorite(older)
-    model.selectedCategoryID = "favorites"; model.query = "older"; model.previewEntryID = older.id
+    model.filter = .favorites; model.query = "older"; model.previewEntryID = older.id
     model.returnToLatest()
-    try check(model.query.isEmpty && model.selectedCategoryID == nil && model.previewEntryID == nil
+    try check(model.query.isEmpty && model.filter == .all && model.previewEntryID == nil
               && model.selectedID == latest.id && model.visibleEntries.count == 2,
               "return to latest clears temporary search and category filters")
     let request = model.scrollToStartRequest; model.returnToLatest()

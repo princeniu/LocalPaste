@@ -32,18 +32,18 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     let entry = add(store, "first")
     try check(vm.visibleEntries.count == 1, "new history refreshes the cached view model")
     let a = store.addCategory(named: "A")!, b = store.addCategory(named: "B")!
-    store.assign(entry, to: a); vm.selectedCategoryID = a.id.uuidString
+    store.assign(entry, to: a); vm.filter = .category(a.id)
     store.deleteCategory(a)
-    try check(vm.selectedCategoryID == nil && vm.visibleEntries.count == 1, "deleting selected category returns to all history")
+    try check(vm.filter == .all && vm.visibleEntries.count == 1, "deleting selected category returns to all history")
     let c = store.addCategory(named: "C")!
     try check(!store.renameCategory(c, to: " b ") && c.name == "C", "rename rejects case-insensitive duplicate without changing original")
     try check(store.lastErrorMessage != nil, "category failure exposes an error")
     try check(store.renameCategory(b, to: "b"), "category can rename itself")
     try check(store.addCategory(named: "  ") == nil, "empty category rejected")
-    store.toggleFavorite(entry); vm.selectedCategoryID = "favorites"
+    store.toggleFavorite(entry); vm.filter = .favorites
     store.toggleFavorite(entry)
     try check(vm.visibleEntries.isEmpty && vm.selectedID == nil && vm.emptyTitle(isPaused: false) == "还没有收藏", "removing favorite repairs selection and empty state")
-    vm.selectedCategoryID = nil; store.toggleFavorite(entry)
+    vm.filter = .all; store.toggleFavorite(entry)
     for i in 0..<55 { add(store, "normal \(i)") }
     try check(store.entries.count == 51 && store.entries.filter{ !$0.isFavorite }.count == 50, "history limit preserves favorite")
     store.toggleFavorite(entry)

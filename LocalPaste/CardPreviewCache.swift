@@ -11,7 +11,6 @@ final class CardPreviewCache {
         let isReadable: Bool
     }
 
-    static let shared = CardPreviewCache()
     static let thumbnailPixelLimit = 448
 
     private struct Item {

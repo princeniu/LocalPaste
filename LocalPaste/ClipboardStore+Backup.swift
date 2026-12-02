@@ -10,7 +10,7 @@ struct BackupImportPlan {
     let categoryMapping: [UUID: UUID]
     let skippedCount: Int
     var favoriteCount: Int { entries.filter(\.isFavorite).count }
-    var fileCount: Int { entries.filter { $0.contentTypeRaw == "fileReference" }.count }
+    var fileCount: Int { entries.filter { $0.contentTypeRaw == ClipboardContentType.fileReference.rawValue }.count }
 }
 
 extension ClipboardStore {

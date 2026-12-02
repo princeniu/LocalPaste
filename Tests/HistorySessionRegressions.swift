@@ -54,4 +54,23 @@ import Foundation
     model.prepareForPresentation(at: closedAt.addingTimeInterval(300))
     try check(model.visibleEntries.isEmpty && model.selectedID == nil,
               "expired empty results remain safe without a scroll target")
+    let other = try makeStore()
+    let otherModel = HistoryViewModel(store: other)
+    let sameID = UUID()
+    func fileEntry(_ name: String) throws -> ClipboardEntry {
+        let payload = StoredPasteboardPayload(items: [], plainText: "", displayText: name,
+            contentType: "fileReference", filePaths: ["/synthetic/" + name])
+        return ClipboardEntry(id: sameID, title: name, contentTypeRaw: "fileReference",
+            payloadData: try JSONEncoder().encode(payload))
+    }
+    let left = try fileEntry("left.txt"), right = try fileEntry("right.txt")
+    try store.commit { $0.insert(left) }
+    try other.commit { $0.insert(right) }
+    try check(model.previews.preview(for: left).fileNames == ["left.txt"]
+              && otherModel.previews.preview(for: right).fileNames == ["right.txt"],
+              "independent histories with the same entry ID keep separate card previews")
+    store.delete(left)
+    try check(model.previews.cachedCount == 0 && otherModel.previews.cachedCount == 1,
+              "store revisions evict deleted previews only in the owning session")
+
 }
