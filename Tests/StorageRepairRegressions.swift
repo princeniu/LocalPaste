@@ -33,7 +33,7 @@ import SwiftData
     let files = store.entries[0]
     try check(files.title.count < 120 && files.payload?.filePaths == paths,
         "large file selections retain every path with a bounded display title")
-    try check(try ClipboardBackup.decode(store.backupSnapshot().preparingForExport().encoded()).entries.count == 1,
+    try check(try ClipboardBackup.decode(store.backupSnapshot().encoded()).entries.count == 1,
         "captured large file selections can be exported and decoded")
 
     let storedBytes = store.entries.reduce(0) { $0 + $1.payloadData.count }

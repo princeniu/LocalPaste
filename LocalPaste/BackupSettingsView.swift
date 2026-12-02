@@ -77,7 +77,7 @@ struct BackupSettingsView: View {
                 defer { busy = false }
                 do {
                     try await Task.detached(priority: .userInitiated) {
-                        try snapshot.preparingForExport().write(to: url)
+                        try snapshot.write(to: url)
                     }.value
                     message = "已导出 \(snapshot.entries.count) 条历史。"
                 } catch { errorMessage = error.localizedDescription }

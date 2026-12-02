@@ -25,7 +25,7 @@ extension ClipboardStore {
             return .init(id: entry.id, createdAt: entry.createdAt,
                          sourceBundleIdentifier: entry.sourceBundleIdentifier, sourceName: entry.sourceName,
                          title: entry.title, contentTypeRaw: entry.contentTypeRaw, isFavorite: entry.isFavorite,
-                         payloadData: entry.payloadData, payloadSHA256: "", categoryIDs: categoryIDs)
+                         payloadData: entry.payloadData, categoryIDs: categoryIDs)
         }
         // Hashing and serialization happen off the main thread, after this value snapshot.
         return ClipboardBackup(categories: categories.map { .init(id: $0.id, name: $0.name, createdAt: $0.createdAt) }, entries: records)

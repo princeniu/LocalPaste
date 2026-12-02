@@ -35,20 +35,20 @@ import SwiftData
     let entry = add(source, "category collision fixture")
     source.assign(entry, to: work)
     source.assign(entry, to: personal)
-    let archive = try ClipboardBackup.decode(source.backupSnapshot().preparingForExport().encoded())
+    let archive = try ClipboardBackup.decode(source.backupSnapshot().encoded())
     let target = try makeStore()
     try target.commit { $0.insert(ClipCategory(id: work.id, name: "Personal", createdAt: work.createdAt)) }
     _ = try target.importBackup(archive, preview: target.planImport(archive))
     let restored = target.entries.first { $0.id == entry.id }!
     try check(restored.categoryIDs == [work.id.uuidString] && target.categories.count == 1,
               "renamed category and same-name category merge to a single membership")
-    let mergedArchive = try ClipboardBackup.decode(target.backupSnapshot().preparingForExport().encoded())
+    let mergedArchive = try ClipboardBackup.decode(target.backupSnapshot().encoded())
     let roundTrip = try makeStore()
     _ = try roundTrip.importBackup(mergedArchive, preview: roundTrip.planImport(mergedArchive))
     try check(roundTrip.entries.first?.categoryIDs == [work.id.uuidString],
               "merged category memberships survive another export and import")
     try target.commit { _ in restored.categoryIDs = [work.id.uuidString, work.id.uuidString] }
-    let repairedArchive = try ClipboardBackup.decode(target.backupSnapshot().preparingForExport().encoded())
+    let repairedArchive = try ClipboardBackup.decode(target.backupSnapshot().encoded())
     try check(repairedArchive.entries.first?.categoryIDs == [work.id],
               "export recovers repeated memberships written by older versions")
 
@@ -70,7 +70,7 @@ import SwiftData
     }
     try check(metadataStore.renameCategory(legacyCategory, to: overlongName),
               "unchanged legacy category names remain valid when closing the editor")
-    let metadataArchive = try ClipboardBackup.decode(metadataStore.backupSnapshot().preparingForExport().encoded())
+    let metadataArchive = try ClipboardBackup.decode(metadataStore.backupSnapshot().encoded())
     let metadataTarget = try makeStore()
     _ = try metadataTarget.importBackup(metadataArchive, preview: metadataTarget.planImport(metadataArchive))
     try check(metadataTarget.entries.first?.title == legacyTitle

@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 
 struct ClipboardContentSummary: Codable, Sendable {
     let text: String
@@ -46,7 +45,7 @@ final class ClipboardSummaryCache {
               size <= Self.maximumBytes,
               let data = try? Data(contentsOf: url), data.count <= Self.maximumBytes,
               let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
-              envelope.sha256 == Self.digest(envelope.data),
+              envelope.sha256 == ContentDigest.sha256(envelope.data),
               let archive = try? JSONDecoder().decode(Archive.self, from: envelope.data), archive.version == 1 else { return }
         for record in archive.records where record.summary.payloadBytes >= 0 {
             records[record.id] = record
@@ -90,28 +89,13 @@ final class ClipboardSummaryCache {
         let archive = Archive(version: 1, records: Array(updated.values))
         writer.async {
             guard let payload = try? JSONEncoder().encode(archive),
-                  let data = try? JSONEncoder().encode(Envelope(data: payload, sha256: Self.digest(payload))),
+                  let data = try? JSONEncoder().encode(Envelope(data: payload, sha256: ContentDigest.sha256(payload))),
                   data.count <= Self.maximumBytes else { return }
-            // Protect the replacement before publishing it, including the first write.
-            let temporary = url.deletingLastPathComponent().appendingPathComponent(".summary-\(UUID()).tmp")
-            defer { try? FileManager.default.removeItem(at: temporary) }
-            guard FileManager.default.createFile(atPath: temporary.path, contents: nil,
-                attributes: [.posixPermissions: 0o600]) else { return }
-            do {
-                try data.write(to: temporary)
-                if FileManager.default.fileExists(atPath: url.path) {
-                    _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary, options: .usingNewMetadataOnly)
-                } else {
-                    try FileManager.default.moveItem(at: temporary, to: url)
-                }
-            } catch { /* This optional cache can always be rebuilt from the database. */ }
+            // This optional file can always be rebuilt from the database.
+            try? PrivateFile.write(data, to: url)
         }
     }
 
     /// Used when verifying durable cache behavior without waiting on a timer.
     func waitForPendingWrites() { writer.sync {} }
-
-    nonisolated private static func digest(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
 }

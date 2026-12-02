@@ -3,6 +3,41 @@ import Foundation
 import SwiftData
 
 @MainActor func testBackupAndRestore() throws {
+    // Independent v1 fixture with millisecond dates, a flat checksum field and base64 payload.
+    let v1 = Data("""
+    {
+      "format": "com.clipmori.backup",
+      "version": 1,
+      "createdAt": 1250,
+      "categories": [{
+        "id": "991C2CFD-D89D-45B5-B0C9-9F1C097AB4F0",
+        "name": "Legacy",
+        "createdAt": 1250
+      }],
+      "entries": [
+        {
+          "id": "96AE4938-FA50-439E-A693-008BE722BDC6",
+          "createdAt": 1250,
+          "sourceBundleIdentifier": "fixture",
+          "sourceName": "Fixture",
+          "title": "legacy",
+          "contentTypeRaw": "text",
+          "isFavorite": false,
+          "payloadData": "eyJpdGVtcyI6W3sicmVwcmVzZW50YXRpb25zIjpbeyJ1dGkiOiJwdWJsaWMudGV4dCIsInN0cmluZ1ZhbHVlIjoibGVnYWN5In1dfV0sInBsYWluVGV4dCI6ImxlZ2FjeSIsImRpc3BsYXlUZXh0IjoibGVnYWN5IiwiY29udGVudFR5cGUiOiJ0ZXh0IiwiZmlsZVBhdGhzIjpbXX0=",
+          "payloadSHA256": "d93a8574866b791192aed9c2df907693505b190b32e9bc393d1e3310ec4018e7",
+          "categoryIDs": ["991C2CFD-D89D-45B5-B0C9-9F1C097AB4F0"]
+        }
+      ]
+    }
+    """.utf8)
+    let legacy = try ClipboardBackup.decode(v1)
+    let encodedLegacy = try legacy.encoded()
+    let legacyJSON = try JSONSerialization.jsonObject(with: v1) as! NSDictionary
+    let encodedJSON = try JSONSerialization.jsonObject(with: encodedLegacy)
+    try check(legacy.createdAt.timeIntervalSince1970 == 1.25
+              && legacy.entries.first?.createdAt == legacy.createdAt && legacy.entries.first?.title == "legacy"
+              && legacyJSON.isEqual(encodedJSON),
+              "v1 backups keep the exact JSON keys, date units, checksum and payload bytes")
     let source = try makeStore(limit: 50)
     let category = source.addCategory(named: "Work")!
     let favorite = add(source, "favorite fixture")
@@ -18,7 +53,7 @@ import SwiftData
         .init(uti: "public.file-url", data: nil, stringValue: "file:///tmp/clipmori-fixture-not-copied.txt", filePath: paths[0])
     ])], plainText: "", displayText: "file fixture", contentType: "fileReference", filePaths: paths)
     _ = source.addEntry(payload: files, sourceBundleIdentifier: "test.files", sourceName: "Fixture", title: "file fixture")
-    let encoded = try source.backupSnapshot().preparingForExport().encoded()
+    let encoded = try source.backupSnapshot().encoded()
     let archive = try ClipboardBackup.decode(encoded)
     try check(archive.entries.count == 3 && archive.categories.count == 1
               && archive.entries.first(where: { $0.id == image.id })?.payloadData == image.payloadData,
@@ -92,7 +127,7 @@ import SwiftData
     let many = ClipboardBackup(categories: [], entries: (0..<5_001).map { _ in
         .init(id: UUID(), createdAt: base.createdAt, sourceBundleIdentifier: base.sourceBundleIdentifier,
               sourceName: base.sourceName, title: base.title, contentTypeRaw: base.contentTypeRaw,
-              isFavorite: false, payloadData: base.payloadData, payloadSHA256: base.payloadSHA256, categoryIDs: [])
+              isFavorite: false, payloadData: base.payloadData, categoryIDs: [])
     })
     let tooMany = try ClipboardBackup.decode(many.encoded())
     var limitRejected = false
@@ -104,6 +139,8 @@ import SwiftData
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let url = root.appendingPathComponent("fixture.clipmori")
+    try Data("previous fixture".utf8).write(to: url)
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
     try archive.write(to: url)
     let fromDisk = try ClipboardBackup.read(from: url)
     let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber

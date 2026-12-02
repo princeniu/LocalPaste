@@ -126,7 +126,7 @@ import SwiftData
     let denied = ClipboardStore(modelContainer: readOnly, defaults: preferences)
     let importing = try makeStore()
     for i in 0..<50 { add(importing, "incoming \(i)") }
-    let archive = try ClipboardBackup.decode(importing.backupSnapshot().preparingForExport().encoded())
+    let archive = try ClipboardBackup.decode(importing.backupSnapshot().encoded())
     let plan = try denied.planImport(archive)
     do {
         _ = try denied.importBackup(archive, preview: plan)
