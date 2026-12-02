@@ -6,8 +6,10 @@ enum BackupError: LocalizedError {
         switch self {
         case .invalid: return "备份已损坏或格式不正确，未导入任何内容。"
         case .unsupportedVersion: return "此备份来自更新的版本，请先更新拾贴。"
-        case .tooLarge: return "备份超过 256 MB，暂时无法处理。"
-        case .tooManyEntries: return "合并后普通历史将超过 5,000 条。请先将需要长期保留的本机记录加入收藏，再重试。"
+        case .tooLarge: return "备份超过 \(ClipboardBackup.maximumMB) MB，暂时无法处理。"
+        case .tooManyEntries:
+            let limit = ClipboardStoragePolicy.historyRange.upperBound.formatted(.number.locale(Locale(identifier: "en_US")))
+            return "合并后普通历史将超过 \(limit) 条。请先将需要长期保留的本机记录加入收藏，再重试。"
         case .historyChanged: return "历史已更新，请确认新的导入预览。"
         }
     }
@@ -36,7 +38,9 @@ struct ClipboardBackup: Sendable {
     let entries: [Entry]
     private(set) var isValidated = false
 
-    static let maximumBytes = 256 * 1_024 * 1_024
+    static let fileExtension = "clipmori"
+    static let maximumMB = 256
+    static let maximumBytes = maximumMB * 1_024 * 1_024
 
     /// Only the v1 file carries the checksum. A snapshot holds the original bytes.
     private struct FileEntry: Codable {

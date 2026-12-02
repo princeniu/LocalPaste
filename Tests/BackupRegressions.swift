@@ -59,6 +59,38 @@ import SwiftData
               && archive.entries.first(where: { $0.id == image.id })?.payloadData == image.payloadData,
               "backup round trip preserves binary payload bytes, records and categories")
 
+    let firstStore = try makeStore(), secondStore = try makeStore()
+    let firstPlan = try firstStore.planImport(archive)
+    var foreignRejected = false
+    do { _ = try secondStore.importBackup(firstPlan) }
+    catch BackupError.historyChanged { foreignRejected = true }
+    try check(foreignRejected && secondStore.entries.isEmpty && secondStore.categories.isEmpty,
+              "a preview from another store cannot authorize import even at the same revision and limit")
+
+    let suite = "ClipmoriImportRefresh.\(UUID())"
+    let preferences = UserDefaults(suiteName: suite)!
+    defer { preferences.removePersistentDomain(forName: suite) }
+    let container = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    var fetchFails = false
+    let recovering = ClipboardStore(modelContainer: container, defaults: preferences) { context in
+        if fetchFails { throw CocoaError(.fileReadUnknown) }
+        return try ClipboardStore.Snapshot.read(context)
+    }
+    let originalPlan = try recovering.planImport(archive)
+    fetchFails = true
+    _ = try recovering.importBackup(originalPlan)
+    var failedFetchRefused = false
+    do { _ = try recovering.planImport(archive) } catch { failedFetchRefused = true }
+    try check(failedFetchRefused, "an unreadable committed snapshot cannot produce another import preview")
+    fetchFails = false
+    var recoveredPlanRefused = false
+    do { _ = try recovering.importBackup(originalPlan) }
+    catch BackupError.historyChanged { recoveredPlanRefused = true }
+    try check(recoveredPlanRefused && recovering.entries.count == archive.entries.count
+              && (try recovering.planImport(archive)).entries.isEmpty,
+              "a retry after post-save fetch failure reloads and never inserts duplicate IDs")
+
     let target = try makeStore(limit: 50)
     let existingCategory = target.addCategory(named: "work")!
     for i in 0..<49 { add(target, "existing \(i)") }
@@ -67,7 +99,7 @@ import SwiftData
     try check(target.entries.count == 49 && preview.entries.count == 3 && preview.categories.isEmpty
               && preview.favoriteCount == 1 && preview.requiredLimit == 100,
               "import preview is read-only and plans a safe retention increase")
-    _ = try target.importBackup(archive, preview: preview)
+    _ = try target.importBackup(preview)
     let restoredFavorite = target.entries.first { $0.id == favorite.id }!
     try check(target.entries.count == 52 && existingIDs.isSubset(of: Set(target.entries.map(\.id)))
               && target.historyLimit == 100 && target.categories.count == 1,
@@ -82,7 +114,7 @@ import SwiftData
     try check(archive.entries.count == 3, "export snapshot survives later source changes")
     target.toggleFavorite(restoredFavorite)
     let repeated = try target.planImport(archive)
-    _ = try target.importBackup(archive, preview: repeated)
+    _ = try target.importBackup(repeated)
     try check(repeated.entries.isEmpty && repeated.skippedCount == 3 && target.entries.count == 52
               && !restoredFavorite.isFavorite, "repeated import is idempotent and retains local edits")
     add(target, "copy after import")
@@ -91,7 +123,7 @@ import SwiftData
     let stale = try target.planImport(archive)
     add(target, "copy during preview")
     var staleRejected = false
-    do { _ = try target.importBackup(archive, preview: stale) }
+    do { _ = try target.importBackup(stale) }
     catch BackupError.historyChanged { staleRejected = true }
     try check(staleRejected && target.entries.count == 54, "stale import preview is rejected without changing history")
 
@@ -154,7 +186,7 @@ import SwiftData
         let container = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self,
                                            configurations: ModelConfiguration(url: restoredURL))
         let persisted = ClipboardStore(modelContainer: container, defaults: restoreDefaults)
-        _ = try persisted.importBackup(fromDisk, preview: persisted.planImport(fromDisk))
+        _ = try persisted.importBackup(persisted.planImport(fromDisk))
     }
     try autoreleasepool {
         let reopened = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self,
@@ -176,7 +208,7 @@ import SwiftData
     let denied = ClipboardStore(modelContainer: readOnly, defaults: UserDefaults(suiteName: "ClipmoriBackupDenied.\(UUID())")!)
     let deniedPreview = try denied.planImport(archive)
     var saveRejected = false
-    do { _ = try denied.importBackup(archive, preview: deniedPreview) }
+    do { _ = try denied.importBackup(deniedPreview) }
     catch { saveRejected = true }
     try check(saveRejected && denied.entries.isEmpty && denied.categories.isEmpty
               && denied.historyLimit == deniedPreview.previousLimit,

@@ -129,7 +129,7 @@ import SwiftData
     let archive = try ClipboardBackup.decode(importing.backupSnapshot().encoded())
     let plan = try denied.planImport(archive)
     do {
-        _ = try denied.importBackup(archive, preview: plan)
+        _ = try denied.importBackup(plan)
         throw RegressionFailure(message: "read-only import unexpectedly succeeded")
     } catch let error as CocoaError where error.code == .fileWriteNoPermission { }
     try check(plan.requiredLimit == 150 && denied.historyLimit == 99 && denied.entries.count == 51

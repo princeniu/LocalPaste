@@ -8,6 +8,19 @@ final class ClipboardStore: ObservableObject {
     static let maximumCategoryNameLength = 1_000
     static let storageLimitKey = "storageLimitMB"
 
+    struct Snapshot {
+        let entries: [ClipboardEntry]
+        let categories: [ClipCategory]
+
+        static func read(_ context: ModelContext) throws -> Self {
+            let entries = FetchDescriptor<ClipboardEntry>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
+            let categories = FetchDescriptor<ClipCategory>(sortBy: [SortDescriptor(\.createdAt, order: .forward)])
+            return try Self(entries: context.fetch(entries), categories: context.fetch(categories))
+        }
+    }
+
+    private let readSnapshot: (ModelContext) throws -> Snapshot
+    private var snapshotIsCurrent = false
     private let modelContext: ModelContext
     var hasPendingChanges: Bool { modelContext.hasChanges }
     private let defaults: UserDefaults
@@ -62,7 +75,9 @@ final class ClipboardStore: ObservableObject {
         }
     }
     @Published private(set) var historyLimit: Int
-    init(modelContainer: ModelContainer, defaults: UserDefaults = .standard) {
+    init(modelContainer: ModelContainer, defaults: UserDefaults = .standard,
+         readSnapshot: @escaping (ModelContext) throws -> Snapshot = Snapshot.read) {
+        self.readSnapshot = readSnapshot
         self.modelContext = ModelContext(modelContainer)
         self.modelContext.autosaveEnabled = false
         self.allowsSave = modelContainer.configurations.allSatisfy(\.allowsSave)
@@ -83,10 +98,8 @@ final class ClipboardStore: ObservableObject {
     @discardableResult
     private func refresh() -> Bool {
         do {
-            let entryDescriptor = FetchDescriptor<ClipboardEntry>(sortBy: [SortDescriptor(\ClipboardEntry.createdAt, order: .reverse)])
-            let categoryDescriptor = FetchDescriptor<ClipCategory>(sortBy: [SortDescriptor(\ClipCategory.createdAt, order: .forward)])
-            let fetchedEntries = try modelContext.fetch(entryDescriptor)
-            let fetchedCategories = try modelContext.fetch(categoryDescriptor)
+            let snapshot = try readSnapshot(modelContext)
+            let fetchedEntries = snapshot.entries
             let ids = Set(fetchedEntries.map(\.id))
             summaries = summaries.filter { ids.contains($0.key) }
             for entry in fetchedEntries where summaries[entry.id] == nil {
@@ -105,12 +118,22 @@ final class ClipboardStore: ObservableObject {
             storedPayloadBytes = summaries.values.reduce(0) { $0 + $1.payloadBytes }
             summaryCache.save(entries: fetchedEntries, summaries: summaries)
             entries = fetchedEntries
-            categories = fetchedCategories
+            categories = snapshot.categories
+            snapshotIsCurrent = true
             revision += 1
             return true
         } catch {
+            snapshotIsCurrent = false
             lastErrorMessage = "读取本地历史失败：\(error.localizedDescription)"
             return false
+        }
+    }
+
+    /// A successful save may be followed by a failed fetch. Never plan from that older revision.
+    func requireCurrentSnapshot() throws {
+        guard snapshotIsCurrent || refresh() else {
+            throw NSError(domain: "LocalPaste", code: 4, userInfo: [NSLocalizedDescriptionKey:
+                lastErrorMessage ?? "无法读取本地历史。"])
         }
     }
 
@@ -123,6 +146,7 @@ final class ClipboardStore: ObservableObject {
     ) -> ClipboardEntry? {
         guard !payload.items.isEmpty else { return nil }
         do {
+            try requireCurrentSnapshot()
             let encoded = try JSONEncoder().encode(payload)
             try ClipboardStoragePolicy.validateCapture(bytes: encoded.count)
             try validateAdditionalCapacity(bytes: encoded.count)
@@ -290,6 +314,7 @@ final class ClipboardStore: ObservableObject {
     }
 
     func setHistoryLimit(_ proposedLimit: Int) {
+        do { try requireCurrentSnapshot() } catch { return }
         let limit = ClipboardStoragePolicy.bounded(proposedLimit, in: ClipboardStoragePolicy.historyRange)
         let publish = {
             self.historyLimit = limit
@@ -329,6 +354,11 @@ final class ClipboardStore: ObservableObject {
     /// A single writer for history edits and backup import. Publish preferences only after a durable save.
     @discardableResult
     func commit(_ changes: (ModelContext) throws -> Void, afterSave: () -> Void = {}) throws -> Bool {
+        guard snapshotIsCurrent else {
+            try requireCurrentSnapshot()
+            throw NSError(domain: "LocalPaste", code: 5,
+                userInfo: [NSLocalizedDescriptionKey: "历史已重新载入，请重试本次操作。"])
+        }
         do {
             try changes(modelContext)
             // Some SwiftData runtimes log a read-only save failure without throwing it.

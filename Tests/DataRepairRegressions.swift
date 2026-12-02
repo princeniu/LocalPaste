@@ -38,13 +38,13 @@ import SwiftData
     let archive = try ClipboardBackup.decode(source.backupSnapshot().encoded())
     let target = try makeStore()
     try target.commit { $0.insert(ClipCategory(id: work.id, name: "Personal", createdAt: work.createdAt)) }
-    _ = try target.importBackup(archive, preview: target.planImport(archive))
+    _ = try target.importBackup(target.planImport(archive))
     let restored = target.entries.first { $0.id == entry.id }!
     try check(restored.categoryIDs == [work.id.uuidString] && target.categories.count == 1,
               "renamed category and same-name category merge to a single membership")
     let mergedArchive = try ClipboardBackup.decode(target.backupSnapshot().encoded())
     let roundTrip = try makeStore()
-    _ = try roundTrip.importBackup(mergedArchive, preview: roundTrip.planImport(mergedArchive))
+    _ = try roundTrip.importBackup(roundTrip.planImport(mergedArchive))
     try check(roundTrip.entries.first?.categoryIDs == [work.id.uuidString],
               "merged category memberships survive another export and import")
     try target.commit { _ in restored.categoryIDs = [work.id.uuidString, work.id.uuidString] }
@@ -72,7 +72,7 @@ import SwiftData
               "unchanged legacy category names remain valid when closing the editor")
     let metadataArchive = try ClipboardBackup.decode(metadataStore.backupSnapshot().encoded())
     let metadataTarget = try makeStore()
-    _ = try metadataTarget.importBackup(metadataArchive, preview: metadataTarget.planImport(metadataArchive))
+    _ = try metadataTarget.importBackup(metadataTarget.planImport(metadataArchive))
     try check(metadataTarget.entries.first?.title == legacyTitle
               && metadataTarget.categories.first(where: { $0.id == legacyCategory.id })?.name == overlongName,
               "legacy long category names and file titles round-trip without truncation")

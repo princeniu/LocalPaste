@@ -1,7 +1,10 @@
 import Foundation
 import SwiftData
 
-struct BackupImportPlan {
+struct BackupImportPlan: Identifiable {
+    let id = UUID()
+    fileprivate weak var store: ClipboardStore?
+    let archive: ClipboardBackup
     let revision: Int
     let previousLimit: Int
     let requiredLimit: Int
@@ -15,6 +18,7 @@ struct BackupImportPlan {
 
 extension ClipboardStore {
     func backupSnapshot() throws -> ClipboardBackup {
+        try requireCurrentSnapshot()
         let records = try entries.map { entry -> ClipboardBackup.Entry in
             let ids = try entry.decodedCategoryIDs()
             var seenCategoryIDs = Set<UUID>()
@@ -32,6 +36,7 @@ extension ClipboardStore {
     }
 
     func planImport(_ backup: ClipboardBackup) throws -> BackupImportPlan {
+        try requireCurrentSnapshot()
         guard backup.isValidated else { throw BackupError.invalid }
         var mapping: [UUID: UUID] = [:]
         var additions: [ClipboardBackup.Category] = []
@@ -54,16 +59,17 @@ extension ClipboardStore {
         guard let requiredLimit = ClipboardStoragePolicy.historyLimitForImport(ordinaryCount: normalCount, currentLimit: historyLimit) else {
             throw BackupError.tooManyEntries
         }
-        return BackupImportPlan(revision: revision, previousLimit: historyLimit,
+        return BackupImportPlan(store: self, archive: backup, revision: revision, previousLimit: historyLimit,
                                 requiredLimit: requiredLimit, categories: additions,
                                 entries: newEntries, categoryMapping: mapping,
                                 skippedCount: backup.entries.count - newEntries.count)
     }
 
-    func importBackup(_ backup: ClipboardBackup, preview: BackupImportPlan) throws -> BackupImportPlan {
-        guard revision == preview.revision, historyLimit == preview.previousLimit,
+    func importBackup(_ plan: BackupImportPlan) throws -> BackupImportPlan {
+        try requireCurrentSnapshot()
+        guard plan.store === self, revision == plan.revision, historyLimit == plan.previousLimit,
               !hasPendingChanges else { throw BackupError.historyChanged }
-        let plan = try planImport(backup)
+        try validateAdditionalCapacity(bytes: plan.entries.reduce(0) { $0 + $1.payloadData.count })
         try commit({ context in
             for category in plan.categories {
                 context.insert(ClipCategory(id: category.id, name: category.name, createdAt: category.createdAt))
