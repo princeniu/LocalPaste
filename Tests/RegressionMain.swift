@@ -99,7 +99,7 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     let a = add(store, "A"), b = add(store, "B")
     var callbacks: [() -> Void] = [], sent: [String] = [], feedback = ""
     var environment = PasteCoordinator.Environment()
-    environment.pasteboard = board; environment.isTrusted = { true }; environment.requestPermission = {}
+    environment.pasteboard = board; environment.canPostEvents = { true }
     environment.activate = { _ in }; environment.frontmostPID = { app.processIdentifier }
     environment.schedule = { callbacks.append($0) }
     environment.sendCommandV = { sent.append(board.string(forType: .string) ?? ""); return true }
@@ -123,7 +123,7 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     paste.paste(entry: files, plainTextOnly: false, targetApplication: app) { _ in }
     callbacks.removeFirst()()
     try check(board.pasteboardItems?.count == 2, "normal paste preserves multiple file items")
-    environment.isTrusted = { false }
+    environment.canPostEvents = { false }
     let manual = PasteCoordinator(environment: environment)
     manual.paste(entry: a, plainTextOnly: false, targetApplication: app) { feedback = $0 }
     try check(feedback.contains("需要辅助功能") && !manual.isPasting && callbacks.isEmpty, "untrusted path copies with manual feedback and no scheduled key")
@@ -248,7 +248,7 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
                 for category in store.categories { store.deleteCategory(category) }
             }
             var environment = PasteCoordinator.Environment()
-            environment.pasteboard = board; environment.isTrusted = { false }; environment.requestPermission = {}
+            environment.pasteboard = board; environment.canPostEvents = { false }
             panel = PanelController(store: store, capture: capture, pasteCoordinator: PasteCoordinator(environment: environment), onSettings: { [weak self] in self?.showSettings() })
             let menu = NSMenu(), submenu = NSMenu(), root = NSMenuItem(); root.submenu = submenu; menu.addItem(root)
             for (title, selector, key) in [("打开历史",#selector(showHistory),"h"),("删除首条人工样例",#selector(deleteFixture),"d"),("设置",#selector(showSettings),","),("退出验证副本",#selector(quit),"q")] {

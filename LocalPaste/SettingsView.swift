@@ -17,7 +17,6 @@ struct SettingsView: View {
     @State private var showCreateCategory = false
     @State private var categoryToRename: ClipCategory?
     @State private var errorDetails: String?
-    @State private var pasteAuthorized = PastePermission.isGranted()
     @State private var showUsageGuide = false
 
     var body: some View {
@@ -48,9 +47,9 @@ struct SettingsView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .tint(.orange)
         .frame(width: 540, height: 480)
-        .onAppear { refreshSystemStatus() }
+        .onAppear { loginItemManager.refreshStatus() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            refreshSystemStatus()
+            loginItemManager.refreshStatus()
         }
         .onChange(of: page) { _, _ in isRecordingShortcut = false }
         .onDisappear { isRecordingShortcut = false }
@@ -162,18 +161,7 @@ struct SettingsView: View {
     private var privacySettings: some View {
         Group {
             Section("自动粘贴") {
-                HStack {
-                    Label(pasteAuthorized ? "已允许自动粘贴" : "需要辅助功能权限",
-                          systemImage: pasteAuthorized ? "checkmark.circle.fill" : "hand.raised")
-                        .foregroundStyle(pasteAuthorized ? Color.secondary : Color.primary)
-                    Spacer()
-                    if !pasteAuthorized {
-                        Button("前往授权") {
-                            PastePermission.request()
-                        }
-                        .disabled(!allowsPermissionRequests)
-                    }
-                }
+                PastePermissionView(allowsRequests: allowsPermissionRequests)
             }
             Section {
                 ForEach(capture.excludedApplications) { app in
@@ -264,11 +252,6 @@ struct SettingsView: View {
             Spacer()
             Button("详情") { errorDetails = details }.controlSize(.small)
         }
-    }
-
-    private func refreshSystemStatus() {
-        loginItemManager.refreshStatus()
-        pasteAuthorized = PastePermission.isGranted()
     }
 
     private func appIcon(_ identifier: String) -> NSImage {

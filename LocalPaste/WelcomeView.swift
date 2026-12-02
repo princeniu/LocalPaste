@@ -17,7 +17,6 @@ struct WelcomeView: View {
     var allowsSystemChanges = true
     var startTitle = "开始使用"
     let onStart: () -> Void
-    @State private var authorized = PastePermission.isGranted()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -34,25 +33,9 @@ struct WelcomeView: View {
                 step("mouse", "滚动浏览，点击粘贴", "上下滚轮浏览卡片，空格预览内容。")
             }
 
-            HStack(spacing: 12) {
-                Image(systemName: authorized ? "checkmark.circle.fill" : "cursorarrow.click")
-                    .foregroundStyle(authorized ? .green : .orange)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(authorized ? "已允许自动粘贴" : "允许自动粘贴").font(.callout.weight(.medium))
-                    if !authorized {
-                        Text("未授权时，也可复制后手动按 ⌘V。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 0)
-                if !authorized {
-                    Button("前往授权") {
-                        PastePermission.request()
-                    }.disabled(!allowsSystemChanges)
-                }
-            }
-            .padding(14)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+            PastePermissionView(allowsRequests: allowsSystemChanges)
+                .padding(14)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
 
             HStack {
                 Label("历史保存在这台 Mac", systemImage: "internaldrive")
@@ -64,10 +47,6 @@ struct WelcomeView: View {
         }
         .padding(28).frame(width: 460)
         .tint(.orange)
-        .onAppear { authorized = PastePermission.isGranted() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            authorized = PastePermission.isGranted()
-        }
     }
 
     private func step(_ symbol: String, _ title: String, _ detail: String) -> some View {

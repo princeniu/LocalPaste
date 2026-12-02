@@ -80,6 +80,8 @@ let boundaries: [String: Set<String>] = [
     "commitHistoryChanges": ["ClipboardStore"],
     "AXIsProcessTrusted": ["PastePermission"],
     "AXIsProcessTrustedWithOptions": ["PastePermission"],
+    "CGPreflightPostEventAccess": ["PastePermission"],
+    "CGRequestPostEventAccess": ["PastePermission"],
     "RegisterEventHotKey": ["GlobalShortcutManager"],
     "SMAppService": ["LoginItemManager"]
 ]

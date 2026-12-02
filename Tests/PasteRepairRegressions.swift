@@ -13,7 +13,7 @@ import AppKit
     var terminated = false
     var trusted = true
     var callbacks: [() -> Void] = []
-    var activations = 0, sent = 0, permissionRequests = 0
+    var activations = 0, sent = 0
     var feedback = ""
     var automaticPasteSteps: [String] = []
     var clipboardAtPanelDismissal: String?
@@ -26,8 +26,7 @@ import AppKit
     environment.frontmostPID = { frontmost }
     environment.currentApplicationPID = { ownPID }
     environment.isTerminated = { _ in terminated }
-    environment.isTrusted = { trusted }
-    environment.requestPermission = { permissionRequests += 1 }
+    environment.canPostEvents = { trusted }
     environment.activate = { application in
         activations += 1
         automaticPasteSteps.append("activate target")
@@ -88,16 +87,22 @@ import AppKit
     frontmost = targetPID
     coordinator.paste(entry: entry, plainTextOnly: false, targetApplication: target,
                       prepareForAutomaticPaste: dismissPanel) { feedback = $0 }
-    try check(board.string(forType: .string) == "selected fixture" && callbacks.isEmpty && permissionRequests == 1 && feedback.contains("需要辅助功能"),
+    try check(board.string(forType: .string) == "selected fixture" && callbacks.isEmpty && feedback.contains("需要辅助功能"),
               "untrusted valid destination retains the manual-copy fallback")
     try check(automaticPasteSteps.isEmpty, "manual-copy fallbacks leave the panel available for feedback")
     write(board, text: "keep before untrusted stale request")
     let beforeUntrusted = board.changeCount
     frontmost = otherPID
     coordinator.paste(entry: entry, plainTextOnly: false, targetApplication: target) { feedback = $0 }
-    try check(board.changeCount == beforeUntrusted && permissionRequests == 1,
+    try check(board.changeCount == beforeUntrusted,
               "stale untrusted request does not replace the clipboard or request permission")
     trusted = true
+    frontmost = targetPID
+    coordinator.paste(entry: entry, plainTextOnly: false, targetApplication: target) { feedback = $0 }
+    try check(callbacks.count == 1, "the next paste sees newly granted event access in the same running app")
+    callbacks.removeFirst()()
+    try check(sent == 3, "granting access resumes automatic paste without relaunching")
+    let afterGrant = board.changeCount
 
     let emptyHTML = StoredPasteboardPayload(
         items: [.init(representations: [.init(uti: "public.html", data: Data("<img src='missing.png'>".utf8), stringValue: nil, filePath: nil)])],
@@ -105,7 +110,7 @@ import AppKit
     let emptyEntry = store.addEntry(payload: emptyHTML, sourceBundleIdentifier: "synthetic.test", sourceName: "人工样例", title: "image only HTML")!
     frontmost = targetPID
     coordinator.paste(entry: emptyEntry, plainTextOnly: true, targetApplication: target) { feedback = $0 }
-    try check(board.changeCount == beforeUntrusted && callbacks.isEmpty && feedback.contains("没有可提取的文字"),
+    try check(board.changeCount == afterGrant && callbacks.isEmpty && feedback.contains("没有可提取的文字"),
               "empty derived text cannot erase the clipboard through plain paste")
 
     let whitespaceEntry = add(store, "  \n")

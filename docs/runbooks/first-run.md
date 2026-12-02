@@ -41,7 +41,9 @@ LOCALPASTE_SIGNING_IDENTITY="你的有效签名身份" scripts/build-release.sh
 
 自动粘贴需要用户在“系统设置 → 隐私与安全性 → 辅助功能”中授权当前安装版。未授权时内容仍可恢复到剪贴板，界面提示手动 Command-V。
 
-ad-hoc 构建的授权可能绑定旧二进制哈希：开关显示开启不代表当前构建已获授权。先检查运行路径、签名要求与重复构建；不要反复重编译或要求用户反复开关。
+如果系统开关已开启，先在拾贴「设置 → 隐私」核对正在运行的副本。点路径可在访达中定位它。程序在粘贴前检查发送键盘事件的权限，只有点击「前往授权」才请求系统授权。
+
+日用更新沿用同一安装路径，以及上个正式版本的 Developer ID 签名。可用 `codesign -d -r- /path/to/LocalPaste.app` 对照两个版本的签名要求。临时签名的要求包含具体构建的哈希，同名副本可以显示不同的授权状态。签名身份在另一台 Mac 上时，传递构建产物，在持有身份的 Mac 上签名。[Apple 的代码签名要求说明](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)
 
 仅当用户明确同意定向清除旧授权时，才执行 `tccutil reset Accessibility com.prince.LocalPaste`，然后由用户重新添加正确路径。不要重置其他 App 的权限或编辑 TCC 数据库。授权是否生效必须通过目标应用实际粘贴回读确认。
 

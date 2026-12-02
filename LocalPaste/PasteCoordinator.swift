@@ -7,8 +7,7 @@ final class PasteCoordinator {
 
     struct Environment {
         var pasteboard: NSPasteboard = .general
-        var isTrusted: () -> Bool = PastePermission.isGranted
-        var requestPermission: () -> Void = PastePermission.request
+        var canPostEvents: () -> Bool = PastePermission.isGranted
         var activate: (NSRunningApplication) -> Void = { $0.activate(options: []) }
         var frontmostPID: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
         var currentApplicationPID: () -> pid_t = { ProcessInfo.processInfo.processIdentifier }
@@ -90,11 +89,8 @@ final class PasteCoordinator {
         didWritePasteboard(pasteboard.changeCount)
         let writtenChangeCount = pasteboard.changeCount
 
-        guard environment.isTrusted() else {
-            // Only reached after the user explicitly chooses a clip to paste.
-            environment.requestPermission()
-            let message = "已复制，按 ⌘V 粘贴。自动粘贴需要辅助功能权限。"
-            finish(message)
+        guard environment.canPostEvents() else {
+            finish("已复制，按 ⌘V 粘贴。此副本自动粘贴需要辅助功能权限，详见设置中的“隐私”。")
             return
         }
         guard let targetApplication, !environment.isTerminated(targetApplication) else {

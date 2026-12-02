@@ -62,8 +62,7 @@ import SwiftData
     actual.payloadData = try JSONEncoder().encode(textPayload("original payload is authoritative"))
     var environment = PasteCoordinator.Environment()
     environment.pasteboard = board
-    environment.isTrusted = { false }
-    environment.requestPermission = {}
+    environment.canPostEvents = { false }
     PasteCoordinator(environment: environment).paste(entry: actual, plainTextOnly: true,
         targetApplication: nil) { _ in }
     try check(board.string(forType: .string) == "original payload is authoritative",
