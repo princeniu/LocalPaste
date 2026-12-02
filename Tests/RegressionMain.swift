@@ -32,18 +32,18 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     let entry = add(store, "first")
     try check(vm.visibleEntries.count == 1, "new history refreshes the cached view model")
     let a = store.addCategory(named: "A")!, b = store.addCategory(named: "B")!
-    store.assign(entry, to: a); vm.selectedCategoryID = a.id.uuidString
+    store.assign(entry, to: a); vm.filter = .category(a.id)
     store.deleteCategory(a)
-    try check(vm.selectedCategoryID == nil && vm.visibleEntries.count == 1, "deleting selected category returns to all history")
+    try check(vm.filter == .all && vm.visibleEntries.count == 1, "deleting selected category returns to all history")
     let c = store.addCategory(named: "C")!
     try check(!store.renameCategory(c, to: " b ") && c.name == "C", "rename rejects case-insensitive duplicate without changing original")
     try check(store.lastErrorMessage != nil, "category failure exposes an error")
     try check(store.renameCategory(b, to: "b"), "category can rename itself")
     try check(store.addCategory(named: "  ") == nil, "empty category rejected")
-    store.toggleFavorite(entry); vm.selectedCategoryID = "favorites"
+    store.toggleFavorite(entry); vm.filter = .favorites
     store.toggleFavorite(entry)
-    try check(vm.visibleEntries.isEmpty && vm.selectedID == nil && vm.emptyTitle == "还没有收藏", "removing favorite repairs selection and empty state")
-    vm.selectedCategoryID = nil; store.toggleFavorite(entry)
+    try check(vm.visibleEntries.isEmpty && vm.selectedID == nil && vm.emptyTitle(isPaused: false) == "还没有收藏", "removing favorite repairs selection and empty state")
+    vm.filter = .all; store.toggleFavorite(entry)
     for i in 0..<55 { add(store, "normal \(i)") }
     try check(store.entries.count == 51 && store.entries.filter{ !$0.isFavorite }.count == 50, "history limit preserves favorite")
     store.toggleFavorite(entry)
@@ -69,8 +69,9 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     let board = namedBoard(); defer { board.releaseGlobally() }
     let store = try makeStore()
     let app = NSRunningApplication.current
-    let monitor = ClipboardMonitor(store: store, pasteboard: board, frontmostApplication: { app })
-    store.isPaused = true; write(board, text: "paused secret fixture"); store.isPaused = false; monitor.poll()
+    let capture = CapturePreferences(defaults: UserDefaults(suiteName: "ClipmoriCapture.\(UUID())")!)
+    let monitor = ClipboardMonitor(store: store, capture: capture, pasteboard: board, frontmostApplication: { app })
+    capture.isPaused = true; write(board, text: "paused secret fixture"); capture.isPaused = false; monitor.poll()
     try check(store.entries.isEmpty, "resume discards copy made during pause before a poll")
     write(board, text: "after resume"); monitor.poll()
     try check(store.entries.count == 1, "copy after resume is captured")
@@ -78,7 +79,7 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     let htmlItem = NSPasteboardItem(); htmlItem.setData(Data(html.utf8), forType: .html)
     board.clearContents(); board.writeObjects([htmlItem]); monitor.poll()
     let rich = store.entries[0]
-    try check(store.plainText(for: rich) == "AUDIT & 中文\n\nrich only 😀", "HTML-only extraction decodes Unicode/entities and paragraph boundaries")
+    try check(rich.plainTextForPaste == "AUDIT & 中文\n\nrich only 😀", "HTML-only extraction decodes Unicode/entities and paragraph boundaries")
     let vm = HistoryViewModel(store: store); vm.query = "rich only"
     try check(vm.visibleEntries.first?.id == rich.id && vm.visibleEntries.count == 1, "HTML-only body is searchable")
     let concealed = NSPasteboardItem(); concealed.setString("concealed fixture", forType: .string)
@@ -88,7 +89,7 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     let rtf = try NSAttributedString(string: "RTF 中文").data(from: NSRange(location: 0, length: 6), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
     let rtfItem = NSPasteboardItem(); rtfItem.setData(rtf, forType: .rtf)
     board.clearContents(); board.writeObjects([rtfItem]); monitor.poll()
-    try check(store.plainText(for: store.entries[0]) == "RTF 中文", "RTF plain text stays correct")
+    try check(store.entries[0].plainTextForPaste == "RTF 中文", "RTF plain text stays correct")
     let fileItems = ["/tmp/LocalPaste-a.txt", "/tmp/LocalPaste-b.txt"].map { path -> NSPasteboardItem in
         let item = NSPasteboardItem(); item.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL); return item
     }
@@ -98,12 +99,15 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     let a = add(store, "A"), b = add(store, "B")
     var callbacks: [() -> Void] = [], sent: [String] = [], feedback = ""
     var environment = PasteCoordinator.Environment()
-    environment.pasteboard = board; environment.isTrusted = { true }; environment.requestPermission = {}
+    environment.pasteboard = board; environment.canPostEvents = { true }
     environment.activate = { _ in }; environment.frontmostPID = { app.processIdentifier }
     environment.schedule = { callbacks.append($0) }
     environment.sendCommandV = { sent.append(board.string(forType: .string) ?? ""); return true }
-    let paste = PasteCoordinator(store: store, monitor: monitor, environment: environment)
+    let paste = PasteCoordinator(environment: environment, didWritePasteboard: monitor.suppressChangeCount(upTo:))
+    let countBeforePaste = store.entries.count
     paste.paste(entry: a, plainTextOnly: false, targetApplication: app) { feedback = $0 }
+    monitor.poll()
+    try check(store.entries.count == countBeforePaste, "restoring clipboard data does not recapture the pasted entry")
     paste.paste(entry: b, plainTextOnly: false, targetApplication: app) { _ in }
     try check(callbacks.count == 1 && board.string(forType: .string) == "A", "second paste cannot overwrite in-flight content")
     callbacks.removeFirst()()
@@ -119,8 +123,8 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     paste.paste(entry: files, plainTextOnly: false, targetApplication: app) { _ in }
     callbacks.removeFirst()()
     try check(board.pasteboardItems?.count == 2, "normal paste preserves multiple file items")
-    environment.isTrusted = { false }
-    let manual = PasteCoordinator(store: store, environment: environment)
+    environment.canPostEvents = { false }
+    let manual = PasteCoordinator(environment: environment)
     manual.paste(entry: a, plainTextOnly: false, targetApplication: app) { feedback = $0 }
     try check(feedback.contains("需要辅助功能") && !manual.isPasting && callbacks.isEmpty, "untrusted path copies with manual feedback and no scheduled key")
 }
@@ -205,12 +209,15 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     var store: ClipboardStore!, panel: PanelController!, settings: NSWindow!
     var shortcuts: GlobalShortcutManager!, login: LoginItemManager!
     let board = namedBoard()
+    let capture = CapturePreferences(defaults: UserDefaults(suiteName: "ClipmoriCaptureUI.\(UUID())")!)
     var observation: Timer?
     var lastCount = 0
     var fixtureDirectory: URL?
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
-            store = try makeStore(); shortcuts = GlobalShortcutManager(); login = LoginItemManager(allowsChanges: false)
+            store = try makeStore()
+            shortcuts = GlobalShortcutManager(defaults: UserDefaults(suiteName: "ClipmoriShortcutUI.\(UUID())")!, allowsRegistration: false)
+            login = LoginItemManager(allowsChanges: false)
             let richText = NSMutableAttributedString(string: "FIX rich preview — 富文本与附件\n", attributes: [.font: NSFont.boldSystemFont(ofSize: 18), .foregroundColor: NSColor.systemRed])
             let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
             if let pixels = bitmap.bitmapData {
@@ -241,8 +248,8 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
                 for category in store.categories { store.deleteCategory(category) }
             }
             var environment = PasteCoordinator.Environment()
-            environment.pasteboard = board; environment.isTrusted = { false }; environment.requestPermission = {}
-            panel = PanelController(store: store, pasteCoordinator: PasteCoordinator(store: store, environment: environment), onSettings: { [weak self] in self?.showSettings() })
+            environment.pasteboard = board; environment.canPostEvents = { false }
+            panel = PanelController(store: store, capture: capture, pasteCoordinator: PasteCoordinator(environment: environment), onSettings: { [weak self] in self?.showSettings() })
             let menu = NSMenu(), submenu = NSMenu(), root = NSMenuItem(); root.submenu = submenu; menu.addItem(root)
             for (title, selector, key) in [("打开历史",#selector(showHistory),"h"),("删除首条人工样例",#selector(deleteFixture),"d"),("设置",#selector(showSettings),","),("退出验证副本",#selector(quit),"q")] {
                 let item = NSMenuItem(title: title, action: selector, keyEquivalent: key); item.target = self; submenu.addItem(item)
@@ -267,7 +274,7 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
         if settings == nil {
             settings = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 480), styleMask: [.titled,.closable], backing: .buffered, defer: false)
             settings.title = "LocalPaste 修复验证设置"; settings.isReleasedWhenClosed = false
-            settings.contentViewController = NSHostingController(rootView: SettingsView(store: store, shortcutManager: shortcuts, loginItemManager: login)); settings.center()
+            settings.contentViewController = NSHostingController(rootView: SettingsView(store: store, capture: capture, shortcutManager: shortcuts, loginItemManager: login, allowsPermissionRequests: false)); settings.center()
         }
         NSApp.activate(ignoringOtherApps: true); settings.makeKeyAndOrderFront(nil)
     }

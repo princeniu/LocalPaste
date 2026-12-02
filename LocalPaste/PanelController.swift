@@ -3,138 +3,6 @@ import AppKit
 import SwiftUI
 import Combine
 
-@MainActor
-final class HistoryViewModel: ObservableObject {
-    @Published var query = "" { didSet { refreshEntries() } }
-    @Published var selectedCategoryID: String? { didSet { refreshEntries() } }
-    @Published var selectedID: UUID?
-    @Published var focusedCardID: UUID?
-    @Published var previewEntryID: UUID?
-    @Published var statusMessage: String?
-    @Published private(set) var scrollToStartRequest = 0
-    @Published private(set) var searchFocusRequest = 0
-    @Published private(set) var visibleEntries: [ClipboardEntry] = []
-    private var storeObservation: AnyCancellable?
-    private var lastDismissedAt: Date?
-    static let browsingRetentionInterval: TimeInterval = 5 * 60
-
-    let store: ClipboardStore
-
-    init(store: ClipboardStore) {
-        self.store = store
-        storeObservation = store.$revision.sink { [weak self] _ in self?.refreshEntries() }
-    }
-
-    private func refreshEntries() {
-        if let id = selectedCategoryID, id != "favorites", !store.categories.contains(where: { $0.id.uuidString == id }) {
-            selectedCategoryID = nil
-            return
-        }
-        let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        visibleEntries = store.entries.filter { entry in
-            let matchesCategory: Bool
-            if let selectedCategoryID {
-                if selectedCategoryID == "favorites" {
-                    matchesCategory = entry.isFavorite
-                } else {
-                    matchesCategory = entry.categoryIDs.contains(selectedCategoryID)
-                }
-            } else {
-                matchesCategory = true
-            }
-            guard matchesCategory else { return false }
-            guard !normalizedQuery.isEmpty else { return true }
-            return store.searchText(for: entry).contains(normalizedQuery)
-        }
-        ensureSelection()
-    }
-
-    var selectedEntry: ClipboardEntry? {
-        guard let selectedID else { return visibleEntries.first }
-        return visibleEntries.first(where: { $0.id == selectedID }) ?? visibleEntries.first
-    }
-
-    func ensureSelection() {
-        if let id = previewEntryID, !store.entries.contains(where: { $0.id == id }) { previewEntryID = nil }
-        if let selectedID, visibleEntries.contains(where: { $0.id == selectedID }) { return }
-        selectedID = visibleEntries.first?.id
-    }
-
-    func select(_ entry: ClipboardEntry) {
-        selectedID = entry.id
-    }
-
-    func recordDismissal(at date: Date = Date()) {
-        lastDismissedAt = date
-    }
-
-    func prepareForPresentation(at date: Date = Date()) {
-        defer { lastDismissedAt = nil }
-        guard let lastDismissedAt,
-              date.timeIntervalSince(lastDismissedAt) >= Self.browsingRetentionInterval else {
-            ensureSelection()
-            return
-        }
-        selectedID = visibleEntries.first?.id
-        focusedCardID = nil
-        previewEntryID = nil
-        // Mouse scrolling does not change selection. Request a scroll even when
-        // the first card was already selected before the panel was dismissed.
-        scrollToStartRequest += 1
-    }
-
-    func moveSelection(by offset: Int) {
-        let items = visibleEntries
-        guard !items.isEmpty else { return }
-        guard let currentID = selectedEntry?.id,
-              let currentIndex = items.firstIndex(where: { $0.id == currentID }) else {
-            selectedID = items.first?.id
-            return
-        }
-        let newIndex = max(0, min(currentIndex + offset, items.count - 1))
-        selectedID = items[newIndex].id
-    }
-
-    func selectBoundary(first: Bool) {
-        selectedID = first ? visibleEntries.first?.id : visibleEntries.last?.id
-        if first { scrollToStartRequest += 1 }
-    }
-
-    func returnToLatest() {
-        query = ""
-        selectedCategoryID = nil
-        focusedCardID = nil
-        previewEntryID = nil
-        selectBoundary(first: true)
-    }
-
-    func focusSearch() { searchFocusRequest += 1 }
-
-    func undoDeletion() {
-        guard let entry = store.undoDeletion() else { return }
-        if visibleEntries.contains(where: { $0.id == entry.id }) { select(entry) }
-        statusMessage = "已恢复"
-    }
-
-    func showPreviewForSelection() {
-        previewEntryID = selectedEntry?.id
-    }
-
-    var emptyTitle: String {
-        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "没有匹配条目" }
-        if selectedCategoryID == "favorites" { return "还没有收藏" }
-        if selectedCategoryID != nil { return "分类里还没有内容" }
-        return store.isPaused ? "已暂停记录" : "复制的内容，会留在这里"
-    }
-
-    var emptyHint: String {
-        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "试试更短的关键词。" }
-        if selectedCategoryID == "favorites" { return "右键收藏，留住常用内容。" }
-        if selectedCategoryID != nil { return "右键点击历史卡片，加入这个分类。" }
-        return store.isPaused ? "继续记录后，新复制的内容才会保存。" : "文字、图片和文件，随时找回。"
-    }
-}
-
 private final class LocalPastePanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -163,7 +31,7 @@ private final class PanelContentView: NSView {
 
 @MainActor
 final class PanelController: NSObject {
-    private let store: ClipboardStore
+    private let capture: CapturePreferences
     private let pasteCoordinator: PasteCoordinator
     private let onSettings: () -> Void
     private let viewModel: HistoryViewModel
@@ -175,8 +43,8 @@ final class PanelController: NSObject {
     private var targetApplication: NSRunningApplication?
     private var applicationObservation: AnyCancellable?
 
-    init(store: ClipboardStore, pasteCoordinator: PasteCoordinator, onSettings: @escaping () -> Void) {
-        self.store = store
+    init(store: ClipboardStore, capture: CapturePreferences, pasteCoordinator: PasteCoordinator, onSettings: @escaping () -> Void) {
+        self.capture = capture
         self.pasteCoordinator = pasteCoordinator
         self.onSettings = onSettings
         self.viewModel = HistoryViewModel(store: store)
@@ -263,7 +131,7 @@ final class PanelController: NSObject {
         panel.contentView = PanelContentView(
             rootView: HistoryView(
                 viewModel: viewModel,
-                store: store,
+                capture: capture,
                 onPaste: { [weak self] entry, plainText in
                     self?.paste(entry: entry, plainTextOnly: plainText)
                 },
@@ -361,7 +229,7 @@ final class PanelController: NSObject {
             let action = Self.keyboardAction(keyCode: event.keyCode, modifiers: event.modifierFlags,
                 editingText: editor != nil, hasMarkedText: editor?.hasMarkedText() == true,
                 navigationFocused: panel.firstResponder === panel.contentView,
-                cardFocused: self.viewModel.focusedCardID != nil, canUndo: self.store.canUndoDeletion())
+                cardFocused: self.viewModel.focusedCardID != nil, canUndo: self.viewModel.store.canUndoDeletion())
             switch action {
             case .native: return event
             case .close: self.close()

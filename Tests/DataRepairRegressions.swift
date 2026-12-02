@@ -35,24 +35,20 @@ import SwiftData
     let entry = add(source, "category collision fixture")
     source.assign(entry, to: work)
     source.assign(entry, to: personal)
-    let archive = try ClipboardBackup.decode(source.backupSnapshot().preparingForExport().encoded())
+    let archive = try ClipboardBackup.decode(source.backupSnapshot().encoded())
     let target = try makeStore()
-    target.modelContext.insert(ClipCategory(id: work.id, name: "Personal", createdAt: work.createdAt))
-    try target.persistChanges()
-    target.refresh()
-    _ = try target.importBackup(archive, preview: target.planImport(archive))
+    try target.commitHistoryChanges { $0.insert(ClipCategory(id: work.id, name: "Personal", createdAt: work.createdAt)) }
+    _ = try target.importBackup(target.planImport(archive))
     let restored = target.entries.first { $0.id == entry.id }!
     try check(restored.categoryIDs == [work.id.uuidString] && target.categories.count == 1,
               "renamed category and same-name category merge to a single membership")
-    let mergedArchive = try ClipboardBackup.decode(target.backupSnapshot().preparingForExport().encoded())
+    let mergedArchive = try ClipboardBackup.decode(target.backupSnapshot().encoded())
     let roundTrip = try makeStore()
-    _ = try roundTrip.importBackup(mergedArchive, preview: roundTrip.planImport(mergedArchive))
+    _ = try roundTrip.importBackup(roundTrip.planImport(mergedArchive))
     try check(roundTrip.entries.first?.categoryIDs == [work.id.uuidString],
               "merged category memberships survive another export and import")
-    restored.categoryIDsData = try JSONEncoder().encode([work.id.uuidString, work.id.uuidString])
-    try target.persistChanges()
-    target.refresh()
-    let repairedArchive = try ClipboardBackup.decode(target.backupSnapshot().preparingForExport().encoded())
+    try target.commitHistoryChanges { _ in restored.categoryIDs = [work.id.uuidString, work.id.uuidString] }
+    let repairedArchive = try ClipboardBackup.decode(target.backupSnapshot().encoded())
     try check(repairedArchive.entries.first?.categoryIDs == [work.id],
               "export recovers repeated memberships written by older versions")
 
@@ -64,19 +60,19 @@ import SwiftData
     try check(!metadataStore.renameCategory(shortCategory, to: overlongName) && shortCategory.name == "Short",
               "category renaming uses the same length limit without changing saved data")
     let legacyCategory = ClipCategory(name: overlongName)
-    metadataStore.modelContext.insert(legacyCategory)
     let legacyTitle = String(repeating: "file-fixture, ", count: 1_000)
     let payload = try JSONEncoder().encode(textPayload("legacy metadata fixture"))
     let legacyEntry = ClipboardEntry(title: legacyTitle, contentTypeRaw: "text", payloadData: payload,
                                     categoryIDsData: try JSONEncoder().encode([legacyCategory.id.uuidString]))
-    metadataStore.modelContext.insert(legacyEntry)
-    try metadataStore.persistChanges()
-    metadataStore.refresh()
+    try metadataStore.commitHistoryChanges { context in
+        context.insert(legacyCategory)
+        context.insert(legacyEntry)
+    }
     try check(metadataStore.renameCategory(legacyCategory, to: overlongName),
               "unchanged legacy category names remain valid when closing the editor")
-    let metadataArchive = try ClipboardBackup.decode(metadataStore.backupSnapshot().preparingForExport().encoded())
+    let metadataArchive = try ClipboardBackup.decode(metadataStore.backupSnapshot().encoded())
     let metadataTarget = try makeStore()
-    _ = try metadataTarget.importBackup(metadataArchive, preview: metadataTarget.planImport(metadataArchive))
+    _ = try metadataTarget.importBackup(metadataTarget.planImport(metadataArchive))
     try check(metadataTarget.entries.first?.title == legacyTitle
               && metadataTarget.categories.first(where: { $0.id == legacyCategory.id })?.name == overlongName,
               "legacy long category names and file titles round-trip without truncation")
@@ -90,13 +86,8 @@ import SwiftData
         suites.append(suite)
         return UserDefaults(suiteName: suite)!
     }
-    func exclusionStore(_ defaults: UserDefaults) throws -> ClipboardStore {
-        let container = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        return ClipboardStore(modelContainer: container, defaults: defaults)
-    }
     let freshDefaults = isolatedDefaults()
-    let freshExclusions = try exclusionStore(freshDefaults)
+    let freshExclusions = CapturePreferences(defaults: freshDefaults)
     try check(freshExclusions.isExcluded(bundleIdentifier: oldPasswordID)
               && freshExclusions.isExcluded(bundleIdentifier: currentPasswordID),
               "fresh privacy defaults exclude both 1Password application identifiers")
@@ -104,19 +95,19 @@ import SwiftData
     let oldDefaults = isolatedDefaults()
     let custom = ExcludedApplication(bundleIdentifier: "synthetic.private.app", name: "Private fixture")
     try oldDefaults.set(JSONEncoder().encode([ExcludedApplication(bundleIdentifier: oldPasswordID, name: "1Password"), custom]),
-                        forKey: ClipboardStore.excludedApplicationsKey)
-    let migrated = try exclusionStore(oldDefaults)
+                        forKey: CapturePreferences.excludedApplicationsKey)
+    let migrated = CapturePreferences(defaults: oldDefaults)
     try check(migrated.isExcluded(bundleIdentifier: currentPasswordID)
               && migrated.excludedApplications.contains(custom),
               "existing exclusions gain current 1Password only when the old exclusion remains")
     migrated.removeExcludedApplication(migrated.excludedApplications.first { $0.bundleIdentifier == currentPasswordID }!)
-    let reopened = try exclusionStore(oldDefaults)
+    let reopened = CapturePreferences(defaults: oldDefaults)
     try check(!reopened.isExcluded(bundleIdentifier: currentPasswordID) && reopened.isExcluded(bundleIdentifier: oldPasswordID),
               "removing the new 1Password exclusion persists across later launches")
 
     let removedDefaults = isolatedDefaults()
-    try removedDefaults.set(JSONEncoder().encode([custom]), forKey: ClipboardStore.excludedApplicationsKey)
-    let removed = try exclusionStore(removedDefaults)
+    try removedDefaults.set(JSONEncoder().encode([custom]), forKey: CapturePreferences.excludedApplicationsKey)
+    let removed = CapturePreferences(defaults: removedDefaults)
     try check(!removed.isExcluded(bundleIdentifier: oldPasswordID)
               && !removed.isExcluded(bundleIdentifier: currentPasswordID) && removed.excludedApplications == [custom],
               "users who removed the old 1Password exclusion retain their exact preferences")

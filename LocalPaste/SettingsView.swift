@@ -1,11 +1,12 @@
 import SwiftUI
 import AppKit
-import ApplicationServices
 
 struct SettingsView: View {
     @ObservedObject var store: ClipboardStore
+    @ObservedObject var capture: CapturePreferences
     @ObservedObject var shortcutManager: GlobalShortcutManager
     @ObservedObject var loginItemManager: LoginItemManager
+    var allowsPermissionRequests = true
 
     private enum Page: String, CaseIterable, Identifiable {
         case general = "通用", privacy = "隐私", categories = "分类", data = "数据", about = "关于"
@@ -16,7 +17,6 @@ struct SettingsView: View {
     @State private var showCreateCategory = false
     @State private var categoryToRename: ClipCategory?
     @State private var errorDetails: String?
-    @State private var pasteAuthorized = AXIsProcessTrusted()
     @State private var showUsageGuide = false
 
     var body: some View {
@@ -30,7 +30,7 @@ struct SettingsView: View {
             .padding(.vertical, 18)
 
             Form {
-                if let error = store.lastErrorMessage {
+                if let error = store.lastErrorMessage ?? capture.lastErrorMessage {
                     issueRow("操作未完成", details: error)
                 }
                 switch page {
@@ -47,9 +47,9 @@ struct SettingsView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .tint(.orange)
         .frame(width: 540, height: 480)
-        .onAppear { refreshSystemStatus() }
+        .onAppear { loginItemManager.refreshStatus() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            refreshSystemStatus()
+            loginItemManager.refreshStatus()
         }
         .onChange(of: page) { _, _ in isRecordingShortcut = false }
         .onDisappear { isRecordingShortcut = false }
@@ -68,7 +68,7 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showUsageGuide) {
-            WelcomeView(shortcutManager: shortcutManager, allowsSystemChanges: loginItemManager.allowsChanges,
+            WelcomeView(shortcutManager: shortcutManager, allowsSystemChanges: allowsPermissionRequests,
                         startTitle: "知道了") { showUsageGuide = false }
         }
     }
@@ -76,17 +76,18 @@ struct SettingsView: View {
     private var generalSettings: some View {
         Group {
             Section {
-                Toggle(isOn: Binding(get: { !store.isPaused }, set: { store.isPaused = !$0 })) {
+                Toggle(isOn: Binding(get: { !capture.isPaused }, set: { capture.isPaused = !$0 })) {
                     HStack(spacing: 8) {
                         Text("记录剪贴板历史")
-                        Text(store.isPaused ? "已暂停" : "记录中")
+                        Text(capture.isPaused ? "已暂停" : "记录中")
                             .font(.caption)
-                            .foregroundStyle(store.isPaused ? .orange : .secondary)
+                            .foregroundStyle(capture.isPaused ? .orange : .secondary)
                     }
                 }
                 .accessibilityLabel("记录剪贴板历史")
-                .accessibilityValue(store.isPaused ? "已暂停" : "记录中")
-                Stepper(value: $store.historyLimit, in: 50...5_000, step: 50) {
+                .accessibilityValue(capture.isPaused ? "已暂停" : "记录中")
+                Stepper(value: Binding(get: { store.historyLimit }, set: store.setHistoryLimit),
+                        in: ClipboardStoragePolicy.historyRange, step: ClipboardStoragePolicy.historyStep) {
                     HStack {
                         Text("保留条数")
                         Spacer()
@@ -107,7 +108,7 @@ struct SettingsView: View {
                     .accessibilityLabel("已存内容")
                     .accessibilityValue(ByteCountFormatter.string(fromByteCount: Int64(store.storedPayloadBytes), countStyle: .binary))
             } header: { Text("历史") }
-              footer: { Text("收藏会保留。单条内容最多 32 MB；达到容量上限后暂停新增，请清理或提高容量。容量按历史内容计算，不含数据库和缓存开销。") }
+              footer: { Text("收藏会保留。单条内容最多 \(ClipboardStoragePolicy.maximumEntryMB) MB；达到容量上限后暂停新增，请清理或提高容量。容量按历史内容计算，不含数据库和缓存开销。") }
 
             Section("启动与快捷键") {
                 Toggle("登录时启动", isOn: Binding(
@@ -160,28 +161,16 @@ struct SettingsView: View {
     private var privacySettings: some View {
         Group {
             Section("自动粘贴") {
-                HStack {
-                    Label(pasteAuthorized ? "已允许自动粘贴" : "需要辅助功能权限",
-                          systemImage: pasteAuthorized ? "checkmark.circle.fill" : "hand.raised")
-                        .foregroundStyle(pasteAuthorized ? Color.secondary : Color.primary)
-                    Spacer()
-                    if !pasteAuthorized {
-                        Button("前往授权") {
-                            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-                            _ = AXIsProcessTrustedWithOptions(options)
-                        }
-                        .disabled(!loginItemManager.allowsChanges)
-                    }
-                }
+                PastePermissionView(allowsRequests: allowsPermissionRequests)
             }
             Section {
-                ForEach(store.excludedApplications) { app in
+                ForEach(capture.excludedApplications) { app in
                     HStack(spacing: 10) {
                         Image(nsImage: appIcon(app.bundleIdentifier))
                             .resizable().frame(width: 24, height: 24).accessibilityHidden(true)
                         Text(app.name).lineLimit(1)
                         Spacer()
-                        Button { store.removeExcludedApplication(app) } label: {
+                        Button { capture.removeExcludedApplication(app) } label: {
                             Image(systemName: "minus.circle")
                         }
                         .buttonStyle(.borderless)
@@ -265,11 +254,6 @@ struct SettingsView: View {
         }
     }
 
-    private func refreshSystemStatus() {
-        loginItemManager.refreshStatus()
-        pasteAuthorized = AXIsProcessTrusted()
-    }
-
     private func appIcon(_ identifier: String) -> NSImage {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) {
             return NSWorkspace.shared.icon(forFile: url.path)
@@ -289,7 +273,7 @@ struct SettingsView: View {
         let name = bundle?.localizedInfoDictionary?["CFBundleDisplayName"] as? String
             ?? bundle?.localizedInfoDictionary?["CFBundleName"] as? String
             ?? url.deletingPathExtension().lastPathComponent
-        store.addExcludedApplication(bundleIdentifier: bundle?.bundleIdentifier ?? url.path, name: name)
+        capture.addExcludedApplication(bundleIdentifier: bundle?.bundleIdentifier ?? url.path, name: name)
     }
 }
 

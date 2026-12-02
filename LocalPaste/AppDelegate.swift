@@ -1,15 +1,14 @@
 import Foundation
 import AppKit
-import SwiftData
 import SwiftUI
 import Combine
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    let modelContainer: ModelContainer?
-    let store: ClipboardStore?
-    let shortcutManager: GlobalShortcutManager
-    let loginItemManager: LoginItemManager
+    private lazy var capture = CapturePreferences()
+    private let store: ClipboardStore?
+    private let shortcutManager: GlobalShortcutManager
+    private let loginItemManager: LoginItemManager
 
     private var monitor: ClipboardMonitor!
     private var pasteCoordinator: PasteCoordinator!
@@ -29,11 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 throw NSError(domain: "LocalPaste", code: 1, userInfo: [NSLocalizedDescriptionKey: "另一个版本仍在运行。请先退出它，再打开\(AppBrand.name)，以保留完整历史。"])
             }
             let container = try ClipboardPersistence.open()
-            self.modelContainer = container
             self.store = ClipboardStore(modelContainer: container)
             self.startupError = nil
         } catch {
-            self.modelContainer = nil
             self.store = nil
             self.startupError = error.localizedDescription
         }
@@ -57,13 +54,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         loginItemManager.refreshStatus()
         setupStatusItem()
-        pauseObservation = store.$isPaused.removeDuplicates().sink { [weak self] paused in
+        pauseObservation = capture.$isPaused.removeDuplicates().sink { [weak self] paused in
             self?.pauseMenuItem?.title = paused ? "继续记录" : "暂停记录"
         }
 
-        monitor = ClipboardMonitor(store: store)
-        pasteCoordinator = PasteCoordinator(store: store, monitor: monitor)
-        panelController = PanelController(store: store, pasteCoordinator: pasteCoordinator, onSettings: { [weak self] in
+        monitor = ClipboardMonitor(store: store, capture: capture)
+        pasteCoordinator = PasteCoordinator(didWritePasteboard: monitor.suppressChangeCount(upTo:))
+        panelController = PanelController(store: store, capture: capture, pasteCoordinator: pasteCoordinator, onSettings: { [weak self] in
             self?.openSettings()
         })
         shortcutManager.onTrigger = { [weak self] in
@@ -131,17 +128,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func togglePauseFromMenu() {
-        guard let store else { return }
-        store.isPaused.toggle()
-        updatePauseMenuItem()
+        capture.isPaused.toggle()
     }
 
     @objc private func openSettingsFromMenu() {
         openSettings()
     }
 
+    @ViewBuilder var settingsView: some View {
+        if let store {
+            SettingsView(store: store, capture: capture, shortcutManager: shortcutManager,
+                loginItemManager: loginItemManager)
+        }
+    }
+
     func openSettings() {
-        guard let store else { return }
+        guard store != nil else { return }
         let controller: NSWindowController
         if let existing = settingsWindowController {
             controller = existing
@@ -154,13 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             )
             window.title = "\(AppBrand.name)设置"
             window.isReleasedWhenClosed = false
-            window.contentViewController = NSHostingController(
-                rootView: SettingsView(
-                    store: store,
-                    shortcutManager: shortcutManager,
-                    loginItemManager: loginItemManager
-                )
-            )
+            window.contentViewController = NSHostingController(rootView: settingsView)
             window.center()
             let created = NSWindowController(window: window)
             created.shouldCascadeWindows = false
@@ -199,10 +195,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         quitItem.target = self
         menu.addItem(quitItem)
         statusItem.menu = menu
-        updatePauseMenuItem()
-    }
-
-    private func updatePauseMenuItem() {
-        pauseMenuItem?.title = store?.isPaused == true ? "继续记录" : "暂停记录"
     }
 }

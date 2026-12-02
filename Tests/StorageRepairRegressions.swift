@@ -4,9 +4,24 @@ import SwiftData
 
 @MainActor func testStorageRepairs() throws {
     let store = try makeStore()
+    let preferenceSuite = "ClipmoriRetention.\(UUID())"
+    let preferences = UserDefaults(suiteName: preferenceSuite)!
+    defer { preferences.removePersistentDomain(forName: preferenceSuite) }
+    let container = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    let bounded = ClipboardStore(modelContainer: container, defaults: preferences)
+    bounded.setHistoryLimit(99)
+    for i in 0..<52 { add(bounded, "bounded \(i)") }
+    bounded.setHistoryLimit(-1)
+    try check(preferences.integer(forKey: "historyLimit") == 50 && bounded.entries.count == 50,
+        "an out-of-range retention edit persists its bounded value and prunes ordinary records")
+    bounded.setHistoryLimit(6_000)
+    try check(bounded.historyLimit == 5_000 && preferences.integer(forKey: "historyLimit") == 5_000,
+        "retention edits and saved preferences agree at the upper bound")
+
     let board = namedBoard()
     defer { board.releaseGlobally() }
-    let monitor = ClipboardMonitor(store: store, pasteboard: board,
+    let monitor = ClipboardMonitor(store: store, capture: CapturePreferences(defaults: preferences), pasteboard: board,
         frontmostApplication: { NSRunningApplication.current })
     let paths = (0..<100).map { "/tmp/" + String(repeating: "a", count: 90) + "-\($0).txt" }
     let items = paths.map { path -> NSPasteboardItem in
@@ -18,7 +33,7 @@ import SwiftData
     let files = store.entries[0]
     try check(files.title.count < 120 && files.payload?.filePaths == paths,
         "large file selections retain every path with a bounded display title")
-    try check(try ClipboardBackup.decode(store.backupSnapshot().preparingForExport().encoded()).entries.count == 1,
+    try check(try ClipboardBackup.decode(store.backupSnapshot().encoded()).entries.count == 1,
         "captured large file selections can be exported and decoded")
 
     let storedBytes = store.entries.reduce(0) { $0 + $1.payloadData.count }
@@ -45,7 +60,12 @@ import SwiftData
     try check(store.storedPayloadBytes == 0, "deleting a record releases its content budget")
     let actual = add(store, "cached fixture")
     actual.payloadData = try JSONEncoder().encode(textPayload("original payload is authoritative"))
-    try check(store.plainText(for: actual) == "original payload is authoritative",
+    var environment = PasteCoordinator.Environment()
+    environment.pasteboard = board
+    environment.canPostEvents = { false }
+    PasteCoordinator(environment: environment).paste(entry: actual, plainTextOnly: true,
+        targetApplication: nil) { _ in }
+    try check(board.string(forType: .string) == "original payload is authoritative",
         "plain-text paste reads the original payload rather than a stale derived summary")
 
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("ClipmoriSummaryRepair-\(UUID())")
@@ -71,7 +91,7 @@ import SwiftData
         let container = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self,
             configurations: ModelConfiguration(url: databaseURL))
         let reopened = ClipboardStore(modelContainer: container, defaults: defaults)
-        try check(reopened.summaryCacheHits == 1 && reopened.plainText(for: reopened.entries[0]) == "durable summary fixture",
+        try check(reopened.summaryCacheHits == 1 && reopened.entries[0].plainTextForPaste == "durable summary fixture",
             "reopening a store reuses its durable summary without decoding the payload")
         try check(reopened.entries[0].id == id && reopened.storedPayloadBytes == reopened.entries[0].payloadData.count,
             "cached summaries preserve record identity and capacity accounting")
@@ -86,13 +106,13 @@ import SwiftData
         let container = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self,
             configurations: ModelConfiguration(url: databaseURL))
         let recovered = ClipboardStore(modelContainer: container, defaults: defaults)
-        try check(recovered.summaryCacheHits == 0 && recovered.plainText(for: recovered.entries[0]) == "cache recovery fixture",
+        try check(recovered.summaryCacheHits == 0 && recovered.entries[0].plainTextForPaste == "cache recovery fixture",
             "a valid JSON index with a damaged checksum rebuilds from the original database")
         recovered.flushSummaryCache()
         recovered.clearHistory(preservingFavorites: false); recovered.flushSummaryCache()
     }
     try Data("damaged cache with synthetic private text".utf8).write(to: cacheURL)
-    let cache = ClipboardSummaryCache(url: cacheURL)
-    cache.save(entries: [], summaries: [:]); cache.waitForPendingWrites()
+    let cache = ClipboardSummaryCache(storeURL: databaseURL)
+    cache.update(for: []); cache.waitForPendingWrites()
     try check(!FileManager.default.fileExists(atPath: cacheURL.path), "an empty store also removes an unreadable stale summary file")
 }

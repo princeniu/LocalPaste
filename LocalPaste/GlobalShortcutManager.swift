@@ -53,21 +53,24 @@ final class GlobalShortcutManager: NSObject, ObservableObject {
 
     var onTrigger: (() -> Void)?
 
-    private let defaults = UserDefaults.standard
-    private let shortcutKey = "globalShortcut"
+    private let allowsRegistration: Bool
+    private let defaults: UserDefaults
+    private static let shortcutKey = "globalShortcut"
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
     private let hotKeyID = EventHotKeyID(signature: 0x4C50484B, id: 1)
 
-    override init() {
-        if let data = UserDefaults.standard.data(forKey: "globalShortcut"),
+    init(defaults: UserDefaults = .standard, allowsRegistration: Bool = true) {
+        self.allowsRegistration = allowsRegistration
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.shortcutKey),
            let decoded = try? JSONDecoder().decode(ShortcutSpec.self, from: data) {
             shortcut = ShortcutSpec(keyCode: decoded.keyCode, modifiers: decoded.modifiers)
         } else {
             shortcut = .defaultShortcut
         }
         super.init()
-        installEventHandler()
+        if allowsRegistration { installEventHandler() }
     }
 
     deinit {
@@ -79,6 +82,7 @@ final class GlobalShortcutManager: NSObject, ObservableObject {
 
     @discardableResult
     func registerInitialShortcut() -> Bool {
+        guard allowsRegistration else { return false }
         guard !isRegistered else { return true }
         return register(shortcut, replacing: nil)
     }
@@ -86,10 +90,10 @@ final class GlobalShortcutManager: NSObject, ObservableObject {
     @discardableResult
     func apply(_ newShortcut: ShortcutSpec) -> Bool {
         let oldShortcut = shortcut
-        guard register(newShortcut, replacing: oldShortcut) else { return false }
+        if allowsRegistration && !register(newShortcut, replacing: oldShortcut) { return false }
         shortcut = newShortcut
         if let data = try? JSONEncoder().encode(newShortcut) {
-            defaults.set(data, forKey: shortcutKey)
+            defaults.set(data, forKey: Self.shortcutKey)
         }
         return true
     }

@@ -275,7 +275,7 @@ struct PreviewView: View {
 
     private func imageData(from payload: StoredPasteboardPayload) -> Data? {
         for item in payload.items {
-            for representation in item.representations where representation.uti == "public.png" || representation.uti == "public.tiff" {
+            for representation in item.representations where representation.format?.contentType == .image {
                 if let data = representation.data { return data }
             }
         }

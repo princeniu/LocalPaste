@@ -6,7 +6,6 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MACOSX_DEPLOYMENT_TARGET: "14.0"
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.2.1"
     CURRENT_PROJECT_VERSION: "2"

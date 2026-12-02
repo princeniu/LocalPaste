@@ -32,6 +32,17 @@ import SwiftData
     let store = try makeStore()
     let older = add(store, "UX older"), latest = add(store, "UX latest")
     let model = HistoryViewModel(store: store)
+    let beforeFocus = model.scrollToSelectionRequest
+    model.cardFocusChanged(to: older.id)
+    try check(model.selectedID == older.id && model.focusedCardID == older.id
+              && model.scrollToSelectionRequest == beforeFocus && model.scrollToStartRequest == 0,
+              "focusing an unselected card keeps it under the pointer until mouse-up")
+    model.moveSelection(by: -1)
+    try check(model.selectedID == latest.id && model.scrollToSelectionRequest == beforeFocus + 1,
+              "an arrow key still reveals the next card after a focus change")
+    model.cardFocusChanged(to: nil)
+    try check(model.selectedID == latest.id && model.scrollToSelectionRequest == beforeFocus + 1,
+              "leaving card focus preserves selection and the viewport")
     model.select(latest); model.moveSelection(by: -1)
     try check(model.selectedID == latest.id, "left arrow at the newest entry does not wrap to the oldest")
     model.select(older); model.moveSelection(by: 1)
@@ -40,9 +51,9 @@ import SwiftData
     model.selectBoundary(first: false)
     try check(model.selectedID == older.id && startRequest == 1, "explicit boundary navigation selects the expected ends")
     store.toggleFavorite(older)
-    model.selectedCategoryID = "favorites"; model.query = "older"; model.previewEntryID = older.id
+    model.filter = .favorites; model.query = "older"; model.previewEntryID = older.id
     model.returnToLatest()
-    try check(model.query.isEmpty && model.selectedCategoryID == nil && model.previewEntryID == nil
+    try check(model.query.isEmpty && model.filter == .all && model.previewEntryID == nil
               && model.selectedID == latest.id && model.visibleEntries.count == 2,
               "return to latest clears temporary search and category filters")
     let request = model.scrollToStartRequest; model.returnToLatest()
@@ -95,11 +106,11 @@ import SwiftData
     try check(bounded.undoDeletion(at: now.addingTimeInterval(1)) == nil
               && Set(bounded.entries.map(\.id)) == existingIDs && bounded.canUndoDeletion(at: now.addingTimeInterval(1)),
               "undo at a full history limit preserves newer entries and remains retryable")
-    bounded.historyLimit = 51
+    bounded.setHistoryLimit(51)
     let retry = bounded.undoDeletion(at: now.addingTimeInterval(2))!
     try check(retry.id == victimID && bounded.entries.count == 51 && bounded.lastErrorMessage == nil,
               "raising the limit allows undo without pruning existing history")
-    bounded.toggleFavorite(retry); bounded.historyLimit = 50
+    bounded.toggleFavorite(retry); bounded.setHistoryLimit(50)
     _ = bounded.deleteWithUndo(retry, at: now)
     try check(bounded.undoDeletion(at: now.addingTimeInterval(1))?.isFavorite == true && bounded.entries.count == 51,
               "restoring a favorite does not consume ordinary-history slots")
@@ -111,10 +122,57 @@ import SwiftData
     let seed = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self, configurations: ModelConfiguration(url: url))
     let context = ModelContext(seed); context.autosaveEnabled = false
     let seeded = ClipboardEntry(title: "read only original", contentTypeRaw: "text", payloadData: Data("fixture".utf8))
-    let seededID = seeded.id; context.insert(seeded); try context.save()
+    let seededID = seeded.id
+    context.insert(seeded)
+    for i in 0..<50 {
+        context.insert(ClipboardEntry(createdAt: .distantPast, title: "retained \(i)", contentTypeRaw: "text",
+            payloadData: Data()))
+    }
+    try context.save()
     let readOnly = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self, configurations: ModelConfiguration(url: url, allowsSave: false))
-    let denied = ClipboardStore(modelContainer: readOnly, defaults: UserDefaults(suiteName: "ClipmoriUndoDenied.\(UUID())")!)
+    let suite = "ClipmoriUndoDenied.\(UUID())"
+    let preferences = UserDefaults(suiteName: suite)!
+    defer { preferences.removePersistentDomain(forName: suite) }
+    preferences.set(99, forKey: "historyLimit")
+    let denied = ClipboardStore(modelContainer: readOnly, defaults: preferences)
+    let importing = try makeStore()
+    for i in 0..<50 { add(importing, "incoming \(i)") }
+    let archive = try ClipboardBackup.decode(importing.backupSnapshot().encoded())
+    let plan = try denied.planImport(archive)
+    do {
+        _ = try denied.importBackup(plan)
+        throw RegressionFailure(message: "read-only import unexpectedly succeeded")
+    } catch let error as CocoaError where error.code == .fileWriteNoPermission { }
+    try check(plan.requiredLimit == 150 && denied.historyLimit == 99 && denied.entries.count == 51
+              && preferences.integer(forKey: "historyLimit") == 99,
+              "failed import with a required retention increase leaves the old limit and history intact")
+    denied.setHistoryLimit(50)
+    try check(denied.entries.count == 51 && denied.historyLimit == 99
+              && preferences.integer(forKey: "historyLimit") == 99 && denied.lastErrorMessage != nil,
+              "failed pruning retains both the saved records and the previous retention preference")
     try check(!denied.deleteWithUndo(denied.entries[0], at: now) && denied.entries.first?.id == seededID
               && !denied.canUndoDeletion(at: now) && denied.lastErrorMessage != nil,
               "failed deletion rolls back the original record and does not advertise undo")
+    let transientContainer = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    var unavailable = false
+    let transient = ClipboardStore(modelContainer: transientContainer, defaults: preferences) { context in
+        if unavailable { throw CocoaError(.fileReadUnknown) }
+        return try ClipboardStore.Snapshot.read(context)
+    }
+    let victimAfterSave = add(transient, "durable delete")
+    let durableID = victimAfterSave.id
+    unavailable = true
+    try check(transient.deleteWithUndo(victimAfterSave, at: now) && transient.canUndoDeletion(at: now)
+              && transient.undoDeletion(at: now) == nil && transient.canUndoDeletion(at: now),
+              "a saved deletion retains its undo snapshot while history cannot be reloaded")
+    unavailable = false
+    let recovered = transient.undoDeletion(at: now)
+    try check(recovered?.id == durableID && transient.entries.count == 1,
+              "undo reloads the committed history before restoring a deletion")
+    _ = transient.deleteWithUndo(transient.entries[0], at: now)
+    unavailable = true
+    transient.clearHistory(preservingFavorites: false)
+    try check(!transient.canUndoDeletion(at: now), "a durable clear discards undo even if its refresh fails")
+
 }

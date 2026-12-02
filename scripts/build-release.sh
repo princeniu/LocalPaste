@@ -2,6 +2,10 @@
 set -euo pipefail
 
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ "${LOCALPASTE_SIGNING_IDENTITY:-}" == "-" ]]; then
+    echo "An ad-hoc signature changes identity between builds. Use a code signing identity for installation, or omit it for an unsigned test artifact." >&2
+    exit 1
+fi
 output_dir="${LOCALPASTE_BUILD_OUTPUT:-$(mktemp -d "$HOME/Library/Caches/LocalPasteRelease.XXXXXX")}"
 mkdir -p "$output_dir"
 output_dir="$(cd "$output_dir" && pwd)"
@@ -52,4 +56,8 @@ report = {
 (output / 'build-info.json').write_text(json.dumps(report, indent=2) + '\n')
 PY
 ditto -c -k --keepParent "$app_path" "$output_dir/Clipmori.zip"
-echo "Release ready: $app_path"
+if [[ -n "${LOCALPASTE_SIGNING_IDENTITY:-}" ]]; then
+    echo "Signed Release: $app_path"
+else
+    echo "Unsigned test artifact: $app_path"
+fi

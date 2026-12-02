@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 
 struct ClipboardContentSummary: Codable, Sendable {
     let text: String
@@ -39,26 +38,48 @@ final class ClipboardSummaryCache {
     private let writer = DispatchQueue(label: "com.clipmori.summary-cache", qos: .utility)
     private var records: [UUID: Record] = [:]
 
-    init(url: URL?) {
-        self.url = url
+    private var summaries: [UUID: ClipboardContentSummary] = [:]
+    private(set) var diskHits = 0
+
+    init(storeURL: URL?) {
+        self.url = storeURL?.appendingPathExtension("summary-v1.json")
         guard let url,
               let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               size <= Self.maximumBytes,
               let data = try? Data(contentsOf: url), data.count <= Self.maximumBytes,
               let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
-              envelope.sha256 == Self.digest(envelope.data),
+              envelope.sha256 == ContentDigest.sha256(envelope.data),
               let archive = try? JSONDecoder().decode(Archive.self, from: envelope.data), archive.version == 1 else { return }
         for record in archive.records where record.summary.payloadBytes >= 0 {
             records[record.id] = record
         }
     }
 
-    func summary(for entry: ClipboardEntry) -> ClipboardContentSummary? {
-        guard let record = records[entry.id], record.matches(entry) else { return nil }
-        return record.summary
+    subscript(id: UUID) -> ClipboardContentSummary? { summaries[id] }
+
+    /// Reconcile the full in-memory index and the bounded disk cache with one committed snapshot.
+    @discardableResult
+    func update(for entries: [ClipboardEntry]) -> Int {
+        let ids = Set(entries.map(\.id))
+        summaries = summaries.filter { ids.contains($0.key) }
+        for entry in entries where summaries[entry.id] == nil {
+            if let cached = records[entry.id], cached.matches(entry) {
+                summaries[entry.id] = cached.summary
+                diskHits += 1
+                continue
+            }
+            let bytes = entry.payloadData
+            let payload = try? StoredPasteboardPayload.decode(bytes)
+            let plainText = payload.flatMap { PayloadText.plainText(from: $0) }
+            let text = plainText ?? payload?.displayText ?? "无法读取内容"
+            summaries[entry.id] = ClipboardContentSummary(text: text, plainText: plainText,
+                searchText: [entry.title, entry.sourceName, text].joined(separator: " ").lowercased(), payloadBytes: bytes.count)
+        }
+        saveDiskIndex(for: entries)
+        return summaries.values.reduce(0) { $0 + $1.payloadBytes }
     }
 
-    func save(entries: [ClipboardEntry], summaries: [UUID: ClipboardContentSummary]) {
+    private func saveDiskIndex(for entries: [ClipboardEntry]) {
         guard let url else { return }
         if entries.isEmpty {
             records.removeAll()
@@ -90,28 +111,13 @@ final class ClipboardSummaryCache {
         let archive = Archive(version: 1, records: Array(updated.values))
         writer.async {
             guard let payload = try? JSONEncoder().encode(archive),
-                  let data = try? JSONEncoder().encode(Envelope(data: payload, sha256: Self.digest(payload))),
+                  let data = try? JSONEncoder().encode(Envelope(data: payload, sha256: ContentDigest.sha256(payload))),
                   data.count <= Self.maximumBytes else { return }
-            // Protect the replacement before publishing it, including the first write.
-            let temporary = url.deletingLastPathComponent().appendingPathComponent(".summary-\(UUID()).tmp")
-            defer { try? FileManager.default.removeItem(at: temporary) }
-            guard FileManager.default.createFile(atPath: temporary.path, contents: nil,
-                attributes: [.posixPermissions: 0o600]) else { return }
-            do {
-                try data.write(to: temporary)
-                if FileManager.default.fileExists(atPath: url.path) {
-                    _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary, options: .usingNewMetadataOnly)
-                } else {
-                    try FileManager.default.moveItem(at: temporary, to: url)
-                }
-            } catch { /* This optional cache can always be rebuilt from the database. */ }
+            // This optional file can always be rebuilt from the database.
+            try? PrivateFile.write(data, to: url)
         }
     }
 
     /// Used when verifying durable cache behavior without waiting on a timer.
     func waitForPendingWrites() { writer.sync {} }
-
-    nonisolated private static func digest(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
 }
