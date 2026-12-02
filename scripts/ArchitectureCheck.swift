@@ -75,6 +75,8 @@ for module in graph.keys.sorted() { visit(module, path: []) }
 let boundaries: [String: Set<String>] = [
     "SwiftData": ["ClipboardStore", "ClipboardPersistence", "ClipboardModels"],
     "ModelContext": ["ClipboardStore", "ClipboardPersistence"],
+    "modelContext": ["ClipboardStore", "ClipboardPersistence"],
+    "mainContext": ["ClipboardStore", "ClipboardPersistence"],
     "commitHistoryChanges": ["ClipboardStore"],
     "AXIsProcessTrusted": ["PastePermission"],
     "AXIsProcessTrustedWithOptions": ["PastePermission"],
