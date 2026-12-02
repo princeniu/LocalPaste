@@ -5,6 +5,7 @@ import AppKit
 struct HistoryView: View {
     @ObservedObject var viewModel: HistoryViewModel
     @ObservedObject var store: ClipboardStore
+    @ObservedObject var capture: CapturePreferences
     let onPaste: (ClipboardEntry, Bool) -> Void
     let onClose: () -> Void
     let onSettings: () -> Void
@@ -197,8 +198,8 @@ struct HistoryView: View {
                     .help("新建分类")
                 }
             }
-            if store.isPaused {
-                Button { store.isPaused = false } label: {
+            if capture.isPaused {
+                Button { capture.isPaused = false } label: {
                     Label("继续记录", systemImage: "play.circle.fill")
                 }
                 .buttonStyle(.borderless)
@@ -245,17 +246,17 @@ struct HistoryView: View {
                 Image(systemName: "clipboard")
                     .font(.system(size: 28, weight: .regular))
                     .foregroundStyle(.secondary)
-                Text(viewModel.emptyTitle)
+                Text(viewModel.emptyTitle(isPaused: capture.isPaused))
                     .font(.headline)
-                Text(viewModel.emptyHint)
+                Text(viewModel.emptyHint(isPaused: capture.isPaused))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                 if !viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button("清除搜索") { viewModel.query = "" }
                         .buttonStyle(.bordered)
-                } else if store.isPaused && viewModel.selectedCategoryID == nil {
-                    Button("继续记录") { store.isPaused = false }
+                } else if capture.isPaused && viewModel.selectedCategoryID == nil {
+                    Button("继续记录") { capture.isPaused = false }
                         .buttonStyle(.borderedProminent)
                 }
             }

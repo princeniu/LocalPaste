@@ -2,19 +2,9 @@ import Foundation
 import SwiftData
 import Combine
 
-struct ExcludedApplication: Codable, Hashable, Identifiable {
-    let bundleIdentifier: String
-    let name: String
-
-    var id: String { bundleIdentifier }
-}
-
 @MainActor
 final class ClipboardStore: ObservableObject {
     static let historyLimitKey = "historyLimit"
-    static let pausedKey = "monitorPaused"
-    static let excludedApplicationsKey = "excludedApplications"
-    static let excludedApplicationsDefaultsVersionKey = "excludedApplicationsDefaultsVersion"
     static let maximumCategoryNameLength = 1_000
     static let storageLimitKey = "storageLimitMB"
 
@@ -71,14 +61,7 @@ final class ClipboardStore: ObservableObject {
             defaults.set(bounded, forKey: Self.storageLimitKey)
         }
     }
-    @Published var isPaused: Bool {
-        didSet { defaults.set(isPaused, forKey: Self.pausedKey) }
-    }
     @Published private(set) var historyLimit: Int
-    @Published var excludedApplications: [ExcludedApplication] {
-        didSet { saveExcludedApplications() }
-    }
-
     init(modelContainer: ModelContainer, defaults: UserDefaults = .standard) {
         self.modelContext = ModelContext(modelContainer)
         self.modelContext.autosaveEnabled = false
@@ -92,10 +75,8 @@ final class ClipboardStore: ObservableObject {
         self.defaults = defaults
         let configuredStorage = defaults.object(forKey: Self.storageLimitKey) as? Int ?? ClipboardStoragePolicy.defaultLimitMB
         self.storageLimitMB = ClipboardStoragePolicy.bounded(configuredStorage, in: ClipboardStoragePolicy.limitRangeMB)
-        self.isPaused = defaults.bool(forKey: Self.pausedKey)
         let configuredLimit = defaults.object(forKey: Self.historyLimitKey) as? Int ?? ClipboardStoragePolicy.defaultHistoryLimit
         self.historyLimit = ClipboardStoragePolicy.bounded(configuredLimit, in: ClipboardStoragePolicy.historyRange)
-        self.excludedApplications = Self.loadExcludedApplications(from: defaults)
         refresh()
     }
 
@@ -290,21 +271,6 @@ final class ClipboardStore: ObservableObject {
         if saved { discardDeletionUndo() }
     }
 
-    func addExcludedApplication(bundleIdentifier: String, name: String) {
-        guard !bundleIdentifier.isEmpty else { return }
-        guard !excludedApplications.contains(where: { $0.bundleIdentifier == bundleIdentifier }) else { return }
-        excludedApplications.append(ExcludedApplication(bundleIdentifier: bundleIdentifier, name: name))
-    }
-
-    func removeExcludedApplication(_ app: ExcludedApplication) {
-        excludedApplications.removeAll { $0.bundleIdentifier == app.bundleIdentifier }
-    }
-
-    func isExcluded(bundleIdentifier: String?) -> Bool {
-        guard let bundleIdentifier else { return false }
-        return excludedApplications.contains { $0.bundleIdentifier == bundleIdentifier }
-    }
-
     func validateAdditionalCapacity(bytes: Int) throws {
         guard bytes > 0 else { return }
         try ClipboardStoragePolicy.validateTotal(existingBytes: storedPayloadBytes,
@@ -379,40 +345,5 @@ final class ClipboardStore: ObservableObject {
         }
         afterSave()
         return refresh()
-    }
-
-    private func saveExcludedApplications() {
-        do {
-            defaults.set(try JSONEncoder().encode(excludedApplications), forKey: Self.excludedApplicationsKey)
-        } catch {
-            lastErrorMessage = "保存排除应用失败：\(error.localizedDescription)"
-        }
-    }
-
-    private static func loadExcludedApplications(from defaults: UserDefaults) -> [ExcludedApplication] {
-        let oldPasswordID = "com.agilebits.onepassword7"
-        let currentPasswordID = "com.1password.1password"
-        if let data = defaults.data(forKey: Self.excludedApplicationsKey),
-           var apps = try? JSONDecoder().decode([ExcludedApplication].self, from: data) {
-            if defaults.integer(forKey: Self.excludedApplicationsDefaultsVersionKey) < 1 {
-                if apps.contains(where: { $0.bundleIdentifier == oldPasswordID }),
-                   !apps.contains(where: { $0.bundleIdentifier == currentPasswordID }) {
-                    apps.append(ExcludedApplication(bundleIdentifier: currentPasswordID, name: "1Password"))
-                    if let migrated = try? JSONEncoder().encode(apps) {
-                        defaults.set(migrated, forKey: Self.excludedApplicationsKey)
-                    }
-                }
-                // Only migrate once, so a later manual removal remains respected.
-                defaults.set(1, forKey: Self.excludedApplicationsDefaultsVersionKey)
-            }
-            return apps
-        }
-        defaults.set(1, forKey: Self.excludedApplicationsDefaultsVersionKey)
-        return [
-            ExcludedApplication(bundleIdentifier: oldPasswordID, name: "1Password 7"),
-            ExcludedApplication(bundleIdentifier: currentPasswordID, name: "1Password"),
-            ExcludedApplication(bundleIdentifier: "com.bitwarden.desktop", name: "Bitwarden"),
-            ExcludedApplication(bundleIdentifier: "com.lastpass.LastPass", name: "LastPass")
-        ]
     }
 }

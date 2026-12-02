@@ -1,11 +1,12 @@
 import SwiftUI
 import AppKit
-import ApplicationServices
 
 struct SettingsView: View {
     @ObservedObject var store: ClipboardStore
+    @ObservedObject var capture: CapturePreferences
     @ObservedObject var shortcutManager: GlobalShortcutManager
     @ObservedObject var loginItemManager: LoginItemManager
+    var allowsPermissionRequests = true
 
     private enum Page: String, CaseIterable, Identifiable {
         case general = "通用", privacy = "隐私", categories = "分类", data = "数据", about = "关于"
@@ -16,7 +17,7 @@ struct SettingsView: View {
     @State private var showCreateCategory = false
     @State private var categoryToRename: ClipCategory?
     @State private var errorDetails: String?
-    @State private var pasteAuthorized = AXIsProcessTrusted()
+    @State private var pasteAuthorized = PastePermission.isGranted()
     @State private var showUsageGuide = false
 
     var body: some View {
@@ -30,7 +31,7 @@ struct SettingsView: View {
             .padding(.vertical, 18)
 
             Form {
-                if let error = store.lastErrorMessage {
+                if let error = store.lastErrorMessage ?? capture.lastErrorMessage {
                     issueRow("操作未完成", details: error)
                 }
                 switch page {
@@ -68,7 +69,7 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showUsageGuide) {
-            WelcomeView(shortcutManager: shortcutManager, allowsSystemChanges: loginItemManager.allowsChanges,
+            WelcomeView(shortcutManager: shortcutManager, allowsSystemChanges: allowsPermissionRequests,
                         startTitle: "知道了") { showUsageGuide = false }
         }
     }
@@ -76,16 +77,16 @@ struct SettingsView: View {
     private var generalSettings: some View {
         Group {
             Section {
-                Toggle(isOn: Binding(get: { !store.isPaused }, set: { store.isPaused = !$0 })) {
+                Toggle(isOn: Binding(get: { !capture.isPaused }, set: { capture.isPaused = !$0 })) {
                     HStack(spacing: 8) {
                         Text("记录剪贴板历史")
-                        Text(store.isPaused ? "已暂停" : "记录中")
+                        Text(capture.isPaused ? "已暂停" : "记录中")
                             .font(.caption)
-                            .foregroundStyle(store.isPaused ? .orange : .secondary)
+                            .foregroundStyle(capture.isPaused ? .orange : .secondary)
                     }
                 }
                 .accessibilityLabel("记录剪贴板历史")
-                .accessibilityValue(store.isPaused ? "已暂停" : "记录中")
+                .accessibilityValue(capture.isPaused ? "已暂停" : "记录中")
                 Stepper(value: Binding(get: { store.historyLimit }, set: store.setHistoryLimit),
                         in: ClipboardStoragePolicy.historyRange, step: ClipboardStoragePolicy.historyStep) {
                     HStack {
@@ -168,21 +169,20 @@ struct SettingsView: View {
                     Spacer()
                     if !pasteAuthorized {
                         Button("前往授权") {
-                            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-                            _ = AXIsProcessTrustedWithOptions(options)
+                            PastePermission.request()
                         }
-                        .disabled(!loginItemManager.allowsChanges)
+                        .disabled(!allowsPermissionRequests)
                     }
                 }
             }
             Section {
-                ForEach(store.excludedApplications) { app in
+                ForEach(capture.excludedApplications) { app in
                     HStack(spacing: 10) {
                         Image(nsImage: appIcon(app.bundleIdentifier))
                             .resizable().frame(width: 24, height: 24).accessibilityHidden(true)
                         Text(app.name).lineLimit(1)
                         Spacer()
-                        Button { store.removeExcludedApplication(app) } label: {
+                        Button { capture.removeExcludedApplication(app) } label: {
                             Image(systemName: "minus.circle")
                         }
                         .buttonStyle(.borderless)
@@ -268,7 +268,7 @@ struct SettingsView: View {
 
     private func refreshSystemStatus() {
         loginItemManager.refreshStatus()
-        pasteAuthorized = AXIsProcessTrusted()
+        pasteAuthorized = PastePermission.isGranted()
     }
 
     private func appIcon(_ identifier: String) -> NSImage {
@@ -290,7 +290,7 @@ struct SettingsView: View {
         let name = bundle?.localizedInfoDictionary?["CFBundleDisplayName"] as? String
             ?? bundle?.localizedInfoDictionary?["CFBundleName"] as? String
             ?? url.deletingPathExtension().lastPathComponent
-        store.addExcludedApplication(bundleIdentifier: bundle?.bundleIdentifier ?? url.path, name: name)
+        capture.addExcludedApplication(bundleIdentifier: bundle?.bundleIdentifier ?? url.path, name: name)
     }
 }
 

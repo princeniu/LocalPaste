@@ -3,7 +3,8 @@ import AppKit
 import Combine
 
 @MainActor
-final class ClipboardMonitor: ObservableObject {
+final class ClipboardMonitor {
+    private let capture: CapturePreferences
     private let store: ClipboardStore
     private let pasteboard: NSPasteboard
     private let frontmostApplication: () -> NSRunningApplication?
@@ -14,13 +15,14 @@ final class ClipboardMonitor: ObservableObject {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var sourcePID: pid_t?
 
-    init(store: ClipboardStore, pasteboard: NSPasteboard = .general,
+    init(store: ClipboardStore, capture: CapturePreferences, pasteboard: NSPasteboard = .general,
          frontmostApplication: @escaping () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }) {
+        self.capture = capture
         self.store = store
         self.pasteboard = pasteboard
         self.frontmostApplication = frontmostApplication
         // This publisher delivers synchronously, before another poll can accept paused content.
-        pauseObservation = store.$isPaused.removeDuplicates().sink { [weak self] _ in
+        pauseObservation = capture.$isPaused.removeDuplicates().sink { [weak self] _ in
             self?.resetBaseline()
         }
     }
@@ -79,14 +81,14 @@ final class ClipboardMonitor: ObservableObject {
             }
             self.ignoredChangeCountUpperBound = nil
         }
-        guard !store.isPaused else { return }
+        guard !capture.isPaused else { return }
         let source = frontmostApplication()
         guard source?.processIdentifier == sourcePID else {
             sourcePID = source?.processIdentifier
             return
         }
         let bundleIdentifier = source?.bundleIdentifier ?? ""
-        guard !store.isExcluded(bundleIdentifier: source?.bundleIdentifier) else { return }
+        guard !capture.isExcluded(bundleIdentifier: source?.bundleIdentifier) else { return }
         let payload: StoredPasteboardPayload
         do {
             guard let captured = try PasteboardCodec.read(from: pasteboard) else { return }

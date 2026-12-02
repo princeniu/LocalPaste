@@ -1,14 +1,13 @@
 import AppKit
 import SwiftUI
-import ApplicationServices
 
 @MainActor enum WelcomeExperience {
     static let completedKey = "welcomeCompleted"
 
     static func shouldPresent(defaults: UserDefaults, hasExistingData: Bool) -> Bool {
         if defaults.object(forKey: completedKey) != nil { return !defaults.bool(forKey: completedKey) }
-        let hasPreferences = [ClipboardStore.historyLimitKey, ClipboardStore.pausedKey,
-                              ClipboardStore.excludedApplicationsKey].contains { defaults.object(forKey: $0) != nil }
+        let hasPreferences = [ClipboardStore.historyLimitKey, CapturePreferences.pausedKey,
+                              CapturePreferences.excludedApplicationsKey].contains { defaults.object(forKey: $0) != nil }
         return !hasExistingData && !hasPreferences
     }
 }
@@ -18,7 +17,7 @@ struct WelcomeView: View {
     var allowsSystemChanges = true
     var startTitle = "开始使用"
     let onStart: () -> Void
-    @State private var authorized = AXIsProcessTrusted()
+    @State private var authorized = PastePermission.isGranted()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -48,8 +47,7 @@ struct WelcomeView: View {
                 Spacer(minLength: 0)
                 if !authorized {
                     Button("前往授权") {
-                        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-                        _ = AXIsProcessTrustedWithOptions(options)
+                        PastePermission.request()
                     }.disabled(!allowsSystemChanges)
                 }
             }
@@ -66,9 +64,9 @@ struct WelcomeView: View {
         }
         .padding(28).frame(width: 460)
         .tint(.orange)
-        .onAppear { authorized = AXIsProcessTrusted() }
+        .onAppear { authorized = PastePermission.isGranted() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            authorized = AXIsProcessTrusted()
+            authorized = PastePermission.isGranted()
         }
     }
 

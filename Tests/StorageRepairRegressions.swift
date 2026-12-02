@@ -21,7 +21,7 @@ import SwiftData
 
     let board = namedBoard()
     defer { board.releaseGlobally() }
-    let monitor = ClipboardMonitor(store: store, pasteboard: board,
+    let monitor = ClipboardMonitor(store: store, capture: CapturePreferences(defaults: preferences), pasteboard: board,
         frontmostApplication: { NSRunningApplication.current })
     let paths = (0..<100).map { "/tmp/" + String(repeating: "a", count: 90) + "-\($0).txt" }
     let items = paths.map { path -> NSPasteboardItem in

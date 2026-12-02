@@ -188,10 +188,10 @@ import SwiftData
     try check(WelcomeExperience.shouldPresent(defaults: defaults, hasExistingData: false)
               && !WelcomeExperience.shouldPresent(defaults: defaults, hasExistingData: true),
               "welcome is offered on a fresh install without interrupting users with existing history")
-    defaults.set(true, forKey: ClipboardStore.pausedKey)
+    defaults.set(true, forKey: CapturePreferences.pausedKey)
     try check(!WelcomeExperience.shouldPresent(defaults: defaults, hasExistingData: false),
               "existing preferences suppress automatic onboarding even with empty history")
-    defaults.removeObject(forKey: ClipboardStore.pausedKey)
+    defaults.removeObject(forKey: CapturePreferences.pausedKey)
     defaults.set(true, forKey: WelcomeExperience.completedKey)
     try check(!WelcomeExperience.shouldPresent(defaults: defaults, hasExistingData: false),
               "completed onboarding does not reappear on launch")

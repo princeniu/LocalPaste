@@ -42,7 +42,7 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     try check(store.addCategory(named: "  ") == nil, "empty category rejected")
     store.toggleFavorite(entry); vm.selectedCategoryID = "favorites"
     store.toggleFavorite(entry)
-    try check(vm.visibleEntries.isEmpty && vm.selectedID == nil && vm.emptyTitle == "还没有收藏", "removing favorite repairs selection and empty state")
+    try check(vm.visibleEntries.isEmpty && vm.selectedID == nil && vm.emptyTitle(isPaused: false) == "还没有收藏", "removing favorite repairs selection and empty state")
     vm.selectedCategoryID = nil; store.toggleFavorite(entry)
     for i in 0..<55 { add(store, "normal \(i)") }
     try check(store.entries.count == 51 && store.entries.filter{ !$0.isFavorite }.count == 50, "history limit preserves favorite")
@@ -69,8 +69,9 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     let board = namedBoard(); defer { board.releaseGlobally() }
     let store = try makeStore()
     let app = NSRunningApplication.current
-    let monitor = ClipboardMonitor(store: store, pasteboard: board, frontmostApplication: { app })
-    store.isPaused = true; write(board, text: "paused secret fixture"); store.isPaused = false; monitor.poll()
+    let capture = CapturePreferences(defaults: UserDefaults(suiteName: "ClipmoriCapture.\(UUID())")!)
+    let monitor = ClipboardMonitor(store: store, capture: capture, pasteboard: board, frontmostApplication: { app })
+    capture.isPaused = true; write(board, text: "paused secret fixture"); capture.isPaused = false; monitor.poll()
     try check(store.entries.isEmpty, "resume discards copy made during pause before a poll")
     write(board, text: "after resume"); monitor.poll()
     try check(store.entries.count == 1, "copy after resume is captured")
@@ -205,12 +206,15 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     var store: ClipboardStore!, panel: PanelController!, settings: NSWindow!
     var shortcuts: GlobalShortcutManager!, login: LoginItemManager!
     let board = namedBoard()
+    let capture = CapturePreferences(defaults: UserDefaults(suiteName: "ClipmoriCaptureUI.\(UUID())")!)
     var observation: Timer?
     var lastCount = 0
     var fixtureDirectory: URL?
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
-            store = try makeStore(); shortcuts = GlobalShortcutManager(); login = LoginItemManager(allowsChanges: false)
+            store = try makeStore()
+            shortcuts = GlobalShortcutManager(defaults: UserDefaults(suiteName: "ClipmoriShortcutUI.\(UUID())")!, allowsRegistration: false)
+            login = LoginItemManager(allowsChanges: false)
             let richText = NSMutableAttributedString(string: "FIX rich preview — 富文本与附件\n", attributes: [.font: NSFont.boldSystemFont(ofSize: 18), .foregroundColor: NSColor.systemRed])
             let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
             if let pixels = bitmap.bitmapData {
@@ -242,7 +246,7 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
             }
             var environment = PasteCoordinator.Environment()
             environment.pasteboard = board; environment.isTrusted = { false }; environment.requestPermission = {}
-            panel = PanelController(store: store, pasteCoordinator: PasteCoordinator(environment: environment), onSettings: { [weak self] in self?.showSettings() })
+            panel = PanelController(store: store, capture: capture, pasteCoordinator: PasteCoordinator(environment: environment), onSettings: { [weak self] in self?.showSettings() })
             let menu = NSMenu(), submenu = NSMenu(), root = NSMenuItem(); root.submenu = submenu; menu.addItem(root)
             for (title, selector, key) in [("打开历史",#selector(showHistory),"h"),("删除首条人工样例",#selector(deleteFixture),"d"),("设置",#selector(showSettings),","),("退出验证副本",#selector(quit),"q")] {
                 let item = NSMenuItem(title: title, action: selector, keyEquivalent: key); item.target = self; submenu.addItem(item)
@@ -267,7 +271,7 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
         if settings == nil {
             settings = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 480), styleMask: [.titled,.closable], backing: .buffered, defer: false)
             settings.title = "LocalPaste 修复验证设置"; settings.isReleasedWhenClosed = false
-            settings.contentViewController = NSHostingController(rootView: SettingsView(store: store, shortcutManager: shortcuts, loginItemManager: login)); settings.center()
+            settings.contentViewController = NSHostingController(rootView: SettingsView(store: store, capture: capture, shortcutManager: shortcuts, loginItemManager: login, allowsPermissionRequests: false)); settings.center()
         }
         NSApp.activate(ignoringOtherApps: true); settings.makeKeyAndOrderFront(nil)
     }

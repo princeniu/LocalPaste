@@ -1,6 +1,5 @@
 import Foundation
 import AppKit
-import ApplicationServices
 
 @MainActor
 final class PasteCoordinator {
@@ -8,11 +7,8 @@ final class PasteCoordinator {
 
     struct Environment {
         var pasteboard: NSPasteboard = .general
-        var isTrusted: () -> Bool = { AXIsProcessTrusted() }
-        var requestPermission: () -> Void = {
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
-        }
+        var isTrusted: () -> Bool = PastePermission.isGranted
+        var requestPermission: () -> Void = PastePermission.request
         var activate: (NSRunningApplication) -> Void = { $0.activate(options: []) }
         var frontmostPID: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
         var currentApplicationPID: () -> pid_t = { ProcessInfo.processInfo.processIdentifier }

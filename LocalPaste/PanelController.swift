@@ -120,18 +120,18 @@ final class HistoryViewModel: ObservableObject {
         previewEntryID = selectedEntry?.id
     }
 
-    var emptyTitle: String {
+    func emptyTitle(isPaused: Bool) -> String {
         if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "没有匹配条目" }
         if selectedCategoryID == "favorites" { return "还没有收藏" }
         if selectedCategoryID != nil { return "分类里还没有内容" }
-        return store.isPaused ? "已暂停记录" : "复制的内容，会留在这里"
+        return isPaused ? "已暂停记录" : "复制的内容，会留在这里"
     }
 
-    var emptyHint: String {
+    func emptyHint(isPaused: Bool) -> String {
         if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "试试更短的关键词。" }
         if selectedCategoryID == "favorites" { return "右键收藏，留住常用内容。" }
         if selectedCategoryID != nil { return "右键点击历史卡片，加入这个分类。" }
-        return store.isPaused ? "继续记录后，新复制的内容才会保存。" : "文字、图片和文件，随时找回。"
+        return isPaused ? "继续记录后，新复制的内容才会保存。" : "文字、图片和文件，随时找回。"
     }
 }
 
@@ -163,6 +163,7 @@ private final class PanelContentView: NSView {
 
 @MainActor
 final class PanelController: NSObject {
+    private let capture: CapturePreferences
     private let store: ClipboardStore
     private let pasteCoordinator: PasteCoordinator
     private let onSettings: () -> Void
@@ -175,8 +176,9 @@ final class PanelController: NSObject {
     private var targetApplication: NSRunningApplication?
     private var applicationObservation: AnyCancellable?
 
-    init(store: ClipboardStore, pasteCoordinator: PasteCoordinator, onSettings: @escaping () -> Void) {
+    init(store: ClipboardStore, capture: CapturePreferences, pasteCoordinator: PasteCoordinator, onSettings: @escaping () -> Void) {
         self.store = store
+        self.capture = capture
         self.pasteCoordinator = pasteCoordinator
         self.onSettings = onSettings
         self.viewModel = HistoryViewModel(store: store)
@@ -264,6 +266,7 @@ final class PanelController: NSObject {
             rootView: HistoryView(
                 viewModel: viewModel,
                 store: store,
+                capture: capture,
                 onPaste: { [weak self] entry, plainText in
                     self?.paste(entry: entry, plainTextOnly: plainText)
                 },

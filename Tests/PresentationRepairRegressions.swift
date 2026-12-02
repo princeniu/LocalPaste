@@ -3,6 +3,15 @@ import Carbon.HIToolbox
 import ImageIO
 
 @MainActor func testPresentationRepairs() throws {
+    let suite = "ClipmoriShortcut.\(UUID())"
+    let preferences = UserDefaults(suiteName: suite)!
+    defer { preferences.removePersistentDomain(forName: suite) }
+    let manager = GlobalShortcutManager(defaults: preferences, allowsRegistration: false)
+    let shortcut = ShortcutSpec(keyCode: 18, modifiers: UInt32(cmdKey))
+    try check(!manager.registerInitialShortcut() && manager.apply(shortcut) && !manager.isRegistered
+              && GlobalShortcutManager(defaults: preferences, allowsRegistration: false).shortcut == shortcut,
+              "fixture shortcut edits persist without registering a system hotkey")
+
     let unknownType = NSPasteboard.PasteboardType("synthetic.vendor-representation")
     let original = Data([0, 255, 32])
     let restored = PasteboardCodec.restore(.init(representations: [
