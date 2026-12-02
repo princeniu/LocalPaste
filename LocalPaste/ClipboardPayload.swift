@@ -19,6 +19,12 @@ struct StoredPasteboardPayload: Codable {
     let displayText: String
     let contentType: String
     let filePaths: [String]
+
+    static func decode(_ data: Data) throws -> Self {
+        try JSONDecoder().decode(Self.self, from: data)
+    }
+
+    func encoded() throws -> Data { try JSONEncoder().encode(self) }
 }
 
 enum ClipboardContentType: String {

@@ -113,7 +113,7 @@ import SwiftData
         recovered.clearHistory(preservingFavorites: false); recovered.flushSummaryCache()
     }
     try Data("damaged cache with synthetic private text".utf8).write(to: cacheURL)
-    let cache = ClipboardSummaryCache(url: cacheURL)
-    cache.save(entries: [], summaries: [:]); cache.waitForPendingWrites()
+    let cache = ClipboardSummaryCache(storeURL: databaseURL)
+    cache.update(for: []); cache.waitForPendingWrites()
     try check(!FileManager.default.fileExists(atPath: cacheURL.path), "an empty store also removes an unreadable stale summary file")
 }

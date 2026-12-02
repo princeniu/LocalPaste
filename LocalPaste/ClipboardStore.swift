@@ -26,8 +26,7 @@ final class ClipboardStore: ObservableObject {
     private let defaults: UserDefaults
     private let allowsSave: Bool
     private let summaryCache: ClipboardSummaryCache
-    private var summaries: [UUID: ClipboardContentSummary] = [:]
-    private(set) var summaryCacheHits = 0
+    var summaryCacheHits: Int { summaryCache.diskHits }
     private var deletedEntry: DeletedEntrySnapshot?
     private var undoExpiryTask: Task<Void, Never>?
     static let deletionUndoInterval: TimeInterval = 10
@@ -75,6 +74,7 @@ final class ClipboardStore: ObservableObject {
         }
     }
     @Published private(set) var historyLimit: Int
+
     init(modelContainer: ModelContainer, defaults: UserDefaults = .standard,
          readSnapshot: @escaping (ModelContext) throws -> Snapshot = Snapshot.read) {
         self.readSnapshot = readSnapshot
@@ -82,11 +82,11 @@ final class ClipboardStore: ObservableObject {
         self.modelContext.autosaveEnabled = false
         self.allowsSave = modelContainer.configurations.allSatisfy(\.allowsSave)
         let configuration = modelContainer.configurations.first
-        let cacheURL = configuration.flatMap { configuration in
+        let storeURL = configuration.flatMap { configuration in
             !configuration.isStoredInMemoryOnly && configuration.allowsSave
-                ? configuration.url.appendingPathExtension("summary-v1.json") : nil
+                ? configuration.url : nil
         }
-        self.summaryCache = ClipboardSummaryCache(url: cacheURL)
+        self.summaryCache = ClipboardSummaryCache(storeURL: storeURL)
         self.defaults = defaults
         let configuredStorage = defaults.object(forKey: Self.storageLimitKey) as? Int ?? ClipboardStoragePolicy.defaultLimitMB
         self.storageLimitMB = ClipboardStoragePolicy.bounded(configuredStorage, in: ClipboardStoragePolicy.limitRangeMB)
@@ -100,23 +100,7 @@ final class ClipboardStore: ObservableObject {
         do {
             let snapshot = try readSnapshot(modelContext)
             let fetchedEntries = snapshot.entries
-            let ids = Set(fetchedEntries.map(\.id))
-            summaries = summaries.filter { ids.contains($0.key) }
-            for entry in fetchedEntries where summaries[entry.id] == nil {
-                if let cached = summaryCache.summary(for: entry) {
-                    summaries[entry.id] = cached
-                    summaryCacheHits += 1
-                    continue
-                }
-                let bytes = entry.payloadData
-                let payload = try? JSONDecoder().decode(StoredPasteboardPayload.self, from: bytes)
-                let plainText = payload.flatMap { PayloadText.plainText(from: $0) }
-                let text = plainText ?? payload?.displayText ?? "无法读取内容"
-                summaries[entry.id] = ClipboardContentSummary(text: text, plainText: plainText,
-                    searchText: [entry.title, entry.sourceName, text].joined(separator: " ").lowercased(), payloadBytes: bytes.count)
-            }
-            storedPayloadBytes = summaries.values.reduce(0) { $0 + $1.payloadBytes }
-            summaryCache.save(entries: fetchedEntries, summaries: summaries)
+            storedPayloadBytes = summaryCache.update(for: fetchedEntries)
             entries = fetchedEntries
             categories = snapshot.categories
             snapshotIsCurrent = true
@@ -147,7 +131,7 @@ final class ClipboardStore: ObservableObject {
         guard !payload.items.isEmpty else { return nil }
         do {
             try requireCurrentSnapshot()
-            let encoded = try JSONEncoder().encode(payload)
+            let encoded = try payload.encoded()
             try ClipboardStoragePolicy.validateCapture(bytes: encoded.count)
             try validateAdditionalCapacity(bytes: encoded.count)
             let entry = ClipboardEntry(
@@ -236,8 +220,13 @@ final class ClipboardStore: ObservableObject {
     func deleteWithUndo(_ entry: ClipboardEntry, at date: Date = Date()) -> Bool {
         guard entries.contains(where: { $0.id == entry.id }) else { return false }
         let snapshot = DeletedEntrySnapshot(entry)
-        guard saveAndRefresh({ $0.delete(entry) }) else { return false }
-        lastErrorMessage = nil
+        return saveAndRefresh({ $0.delete(entry) }, afterSave: {
+            lastErrorMessage = nil
+            offerUndo(snapshot, at: date)
+        })
+    }
+
+    private func offerUndo(_ snapshot: DeletedEntrySnapshot, at date: Date) {
         discardDeletionUndo()
         deletedEntry = snapshot
         let deadline = date.addingTimeInterval(Self.deletionUndoInterval)
@@ -248,7 +237,6 @@ final class ClipboardStore: ObservableObject {
             catch { return }
             self?.discardDeletionUndo()
         }
-        return true
     }
 
     func canUndoDeletion(at date: Date = Date()) -> Bool {
@@ -261,6 +249,7 @@ final class ClipboardStore: ObservableObject {
             discardDeletionUndo()
             return nil
         }
+        do { try requireCurrentSnapshot() } catch { return nil }
         if let existing = entries.first(where: { $0.id == snapshot.id }) {
             discardDeletionUndo()
             return existing
@@ -289,10 +278,9 @@ final class ClipboardStore: ObservableObject {
     }
 
     func clearHistory(preservingFavorites: Bool = true) {
-        let saved = saveAndRefresh { context in
+        saveAndRefresh({ context in
             for entry in entries where !preservingFavorites || !entry.isFavorite { context.delete(entry) }
-        }
-        if saved { discardDeletionUndo() }
+        }, afterSave: discardDeletionUndo)
     }
 
     func validateAdditionalCapacity(bytes: Int) throws {
@@ -303,14 +291,14 @@ final class ClipboardStore: ObservableObject {
 
     func flushSummaryCache() { summaryCache.waitForPendingWrites() }
 
-    func canPastePlainText(for entry: ClipboardEntry) -> Bool { summaries[entry.id]?.plainText != nil }
+    func canPastePlainText(for entry: ClipboardEntry) -> Bool { summaryCache[entry.id]?.plainText != nil }
 
     func displayText(for entry: ClipboardEntry) -> String {
-        summaries[entry.id]?.text ?? "无法读取内容"
+        summaryCache[entry.id]?.text ?? "无法读取内容"
     }
 
     func searchText(for entry: ClipboardEntry) -> String {
-        summaries[entry.id]?.searchText ?? ""
+        summaryCache[entry.id]?.searchText ?? ""
     }
 
     func setHistoryLimit(_ proposedLimit: Int) {
@@ -342,9 +330,10 @@ final class ClipboardStore: ObservableObject {
     }
 
     @discardableResult
-    private func saveAndRefresh(_ changes: (ModelContext) throws -> Void) -> Bool {
+    private func saveAndRefresh(_ changes: (ModelContext) throws -> Void, afterSave: () -> Void = {}) -> Bool {
         do {
-            return try commit(changes)
+            try commit(changes, afterSave: afterSave)
+            return true
         } catch {
             lastErrorMessage = "保存本地设置失败：\(error.localizedDescription)"
             return false
@@ -352,8 +341,7 @@ final class ClipboardStore: ObservableObject {
     }
 
     /// A single writer for history edits and backup import. Publish preferences only after a durable save.
-    @discardableResult
-    func commit(_ changes: (ModelContext) throws -> Void, afterSave: () -> Void = {}) throws -> Bool {
+    func commit(_ changes: (ModelContext) throws -> Void, afterSave: () -> Void = {}) throws {
         guard snapshotIsCurrent else {
             try requireCurrentSnapshot()
             throw NSError(domain: "LocalPaste", code: 5,
@@ -374,6 +362,6 @@ final class ClipboardStore: ObservableObject {
             throw error
         }
         afterSave()
-        return refresh()
+        refresh()
     }
 }

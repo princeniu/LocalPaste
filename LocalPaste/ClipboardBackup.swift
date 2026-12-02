@@ -147,7 +147,7 @@ struct ClipboardBackup: Sendable {
                   ClipboardContentType(rawValue: entry.contentTypeRaw) != nil,
                   Set(entry.categoryIDs).isSubset(of: categoryIDs),
                   Set(entry.categoryIDs).count == entry.categoryIDs.count,
-                  let payload = try? JSONDecoder().decode(StoredPasteboardPayload.self, from: entry.payloadData),
+                  let payload = try? StoredPasteboardPayload.decode(entry.payloadData),
                   payload.contentType == entry.contentTypeRaw, !payload.items.isEmpty,
                   payload.items.allSatisfy({ !$0.representations.isEmpty && $0.representations.allSatisfy({ !$0.uti.isEmpty && $0.uti.count <= 512 }) })
             else { throw BackupError.invalid }

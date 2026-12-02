@@ -38,8 +38,11 @@ final class ClipboardSummaryCache {
     private let writer = DispatchQueue(label: "com.clipmori.summary-cache", qos: .utility)
     private var records: [UUID: Record] = [:]
 
-    init(url: URL?) {
-        self.url = url
+    private var summaries: [UUID: ClipboardContentSummary] = [:]
+    private(set) var diskHits = 0
+
+    init(storeURL: URL?) {
+        self.url = storeURL?.appendingPathExtension("summary-v1.json")
         guard let url,
               let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               size <= Self.maximumBytes,
@@ -52,12 +55,31 @@ final class ClipboardSummaryCache {
         }
     }
 
-    func summary(for entry: ClipboardEntry) -> ClipboardContentSummary? {
-        guard let record = records[entry.id], record.matches(entry) else { return nil }
-        return record.summary
+    subscript(id: UUID) -> ClipboardContentSummary? { summaries[id] }
+
+    /// Reconcile the full in-memory index and the bounded disk cache with one committed snapshot.
+    @discardableResult
+    func update(for entries: [ClipboardEntry]) -> Int {
+        let ids = Set(entries.map(\.id))
+        summaries = summaries.filter { ids.contains($0.key) }
+        for entry in entries where summaries[entry.id] == nil {
+            if let cached = records[entry.id], cached.matches(entry) {
+                summaries[entry.id] = cached.summary
+                diskHits += 1
+                continue
+            }
+            let bytes = entry.payloadData
+            let payload = try? StoredPasteboardPayload.decode(bytes)
+            let plainText = payload.flatMap { PayloadText.plainText(from: $0) }
+            let text = plainText ?? payload?.displayText ?? "无法读取内容"
+            summaries[entry.id] = ClipboardContentSummary(text: text, plainText: plainText,
+                searchText: [entry.title, entry.sourceName, text].joined(separator: " ").lowercased(), payloadBytes: bytes.count)
+        }
+        saveDiskIndex(for: entries)
+        return summaries.values.reduce(0) { $0 + $1.payloadBytes }
     }
 
-    func save(entries: [ClipboardEntry], summaries: [UUID: ClipboardContentSummary]) {
+    private func saveDiskIndex(for entries: [ClipboardEntry]) {
         guard let url else { return }
         if entries.isEmpty {
             records.removeAll()

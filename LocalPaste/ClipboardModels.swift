@@ -40,7 +40,7 @@ final class ClipboardEntry {
     }
 
     var payload: StoredPasteboardPayload? {
-        try? JSONDecoder().decode(StoredPasteboardPayload.self, from: payloadData)
+        try? StoredPasteboardPayload.decode(payloadData)
     }
 
     /// Pasting always reads the authoritative payload, even when a browsing index exists.

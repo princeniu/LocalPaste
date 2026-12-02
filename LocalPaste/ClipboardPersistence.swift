@@ -23,11 +23,12 @@ enum ClipboardPersistenceError: LocalizedError {
 @MainActor
 enum ClipboardPersistence {
     nonisolated static let productionBundleID = "com.prince.LocalPaste"
+    private static let filename = "default.store"
     static let schema = Schema([ClipboardEntry.self, ClipCategory.self])
 
     static func storeURL(applicationSupport: URL, bundleIdentifier: String) -> URL {
         applicationSupport.appendingPathComponent(bundleIdentifier, isDirectory: true)
-            .appendingPathComponent("default.store")
+            .appendingPathComponent(filename)
     }
 
     static func open(applicationSupport: URL = .applicationSupportDirectory,
@@ -45,12 +46,20 @@ enum ClipboardPersistence {
         try files.createDirectory(at: applicationSupport, withIntermediateDirectories: true)
         // Alternate builds never inspect the shared legacy location by default.
         let legacy = legacyURL ?? (bundleIdentifier == productionBundleID
-            ? applicationSupport.appendingPathComponent("default.store") : nil)
-        if let legacy, files.fileExists(atPath: legacy.path) {
-            try importLegacyStore(from: legacy, to: destination)
+            ? applicationSupport.appendingPathComponent(filename) : nil)
+        let source = legacy.flatMap { files.fileExists(atPath: $0.path) ? $0 : nil }
+        let operation = source == nil ? "create" : "import"
+        let staging = applicationSupport.appendingPathComponent(".LocalPaste-\(operation)-\(UUID())", isDirectory: true)
+        try files.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: staging) }
+        let stagedURL = staging.appendingPathComponent(filename)
+        if let source {
+            try copyLegacyStore(from: source, to: stagedURL)
         } else {
-            try createFreshStore(at: destination)
+            try autoreleasepool { _ = try container(at: stagedURL) }
         }
+        // Publish the complete, validated directory (including external storage) without overwriting a destination.
+        try files.moveItem(at: staging, to: directory)
         return try container(at: destination)
     }
 
@@ -58,26 +67,11 @@ enum ClipboardPersistence {
         try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)])
     }
 
-    private static func createFreshStore(at destination: URL) throws {
+    private static func copyLegacyStore(from source: URL, to stagedURL: URL) throws {
         let files = FileManager.default
-        let parent = destination.deletingLastPathComponent().deletingLastPathComponent()
-        let staging = parent.appendingPathComponent(".LocalPaste-create-\(UUID().uuidString)", isDirectory: true)
-        try files.createDirectory(at: staging, withIntermediateDirectories: false)
-        defer { try? files.removeItem(at: staging) }
-        try autoreleasepool { _ = try container(at: staging.appendingPathComponent("default.store")) }
-        // Publish only after initialization succeeds; failed attempts cannot block a retry.
-        try files.moveItem(at: staging, to: destination.deletingLastPathComponent())
-    }
-
-    private static func importLegacyStore(from source: URL, to destination: URL) throws {
-        let files = FileManager.default
-        let parent = destination.deletingLastPathComponent().deletingLastPathComponent()
-        let staging = parent.appendingPathComponent(".LocalPaste-import-\(UUID().uuidString)", isDirectory: true)
-        try files.createDirectory(at: staging, withIntermediateDirectories: false)
-        defer { if files.fileExists(atPath: staging.path) { try? files.removeItem(at: staging) } }
-        let reference = staging.appendingPathComponent("reference", isDirectory: true)
+        let reference = stagedURL.deletingLastPathComponent().appendingPathComponent("reference", isDirectory: true)
         try files.createDirectory(at: reference, withIntermediateDirectories: false)
-        let referenceURL = reference.appendingPathComponent("default.store")
+        let referenceURL = reference.appendingPathComponent(filename)
         try autoreleasepool { _ = try container(at: referenceURL) }
         let options: [AnyHashable: Any] = [NSReadOnlyPersistentStoreOption: true,
                                          NSMigratePersistentStoresAutomaticallyOption: false]
@@ -89,7 +83,6 @@ enum ClipboardPersistence {
             throw ClipboardPersistenceError.incompatibleLegacyStore
         }
         try files.removeItem(at: reference)
-        let stagedURL = staging.appendingPathComponent("default.store")
         // Core Data copies SQLite journals and external binary storage using its store-aware API.
         // The shared source is never moved, deleted, or opened for migration.
         let coordinator = NSPersistentStoreCoordinator(managedObjectModel: NSManagedObjectModel())
@@ -106,7 +99,5 @@ enum ClipboardPersistence {
             }
             _ = try context.fetch(FetchDescriptor<ClipCategory>())
         }
-        // Publish the entire validated directory together, including any external payloads.
-        try files.moveItem(at: staging, to: destination.deletingLastPathComponent())
     }
 }

@@ -142,4 +142,26 @@ import SwiftData
     try check(!denied.deleteWithUndo(denied.entries[0], at: now) && denied.entries.first?.id == seededID
               && !denied.canUndoDeletion(at: now) && denied.lastErrorMessage != nil,
               "failed deletion rolls back the original record and does not advertise undo")
+    let transientContainer = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    var unavailable = false
+    let transient = ClipboardStore(modelContainer: transientContainer, defaults: preferences) { context in
+        if unavailable { throw CocoaError(.fileReadUnknown) }
+        return try ClipboardStore.Snapshot.read(context)
+    }
+    let victimAfterSave = add(transient, "durable delete")
+    let durableID = victimAfterSave.id
+    unavailable = true
+    try check(transient.deleteWithUndo(victimAfterSave, at: now) && transient.canUndoDeletion(at: now)
+              && transient.undoDeletion(at: now) == nil && transient.canUndoDeletion(at: now),
+              "a saved deletion retains its undo snapshot while history cannot be reloaded")
+    unavailable = false
+    let recovered = transient.undoDeletion(at: now)
+    try check(recovered?.id == durableID && transient.entries.count == 1,
+              "undo reloads the committed history before restoring a deletion")
+    _ = transient.deleteWithUndo(transient.entries[0], at: now)
+    unavailable = true
+    transient.clearHistory(preservingFavorites: false)
+    try check(!transient.canUndoDeletion(at: now), "a durable clear discards undo even if its refresh fails")
+
 }
