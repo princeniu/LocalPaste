@@ -45,7 +45,13 @@ import SwiftData
     try check(store.storedPayloadBytes == 0, "deleting a record releases its content budget")
     let actual = add(store, "cached fixture")
     actual.payloadData = try JSONEncoder().encode(textPayload("original payload is authoritative"))
-    try check(store.plainText(for: actual) == "original payload is authoritative",
+    var environment = PasteCoordinator.Environment()
+    environment.pasteboard = board
+    environment.isTrusted = { false }
+    environment.requestPermission = {}
+    PasteCoordinator(environment: environment).paste(entry: actual, plainTextOnly: true,
+        targetApplication: nil) { _ in }
+    try check(board.string(forType: .string) == "original payload is authoritative",
         "plain-text paste reads the original payload rather than a stale derived summary")
 
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("ClipmoriSummaryRepair-\(UUID())")
@@ -71,7 +77,7 @@ import SwiftData
         let container = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self,
             configurations: ModelConfiguration(url: databaseURL))
         let reopened = ClipboardStore(modelContainer: container, defaults: defaults)
-        try check(reopened.summaryCacheHits == 1 && reopened.plainText(for: reopened.entries[0]) == "durable summary fixture",
+        try check(reopened.summaryCacheHits == 1 && reopened.entries[0].plainTextForPaste == "durable summary fixture",
             "reopening a store reuses its durable summary without decoding the payload")
         try check(reopened.entries[0].id == id && reopened.storedPayloadBytes == reopened.entries[0].payloadData.count,
             "cached summaries preserve record identity and capacity accounting")
@@ -86,7 +92,7 @@ import SwiftData
         let container = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self,
             configurations: ModelConfiguration(url: databaseURL))
         let recovered = ClipboardStore(modelContainer: container, defaults: defaults)
-        try check(recovered.summaryCacheHits == 0 && recovered.plainText(for: recovered.entries[0]) == "cache recovery fixture",
+        try check(recovered.summaryCacheHits == 0 && recovered.entries[0].plainTextForPaste == "cache recovery fixture",
             "a valid JSON index with a damaged checksum rebuilds from the original database")
         recovered.flushSummaryCache()
         recovered.clearHistory(preservingFavorites: false); recovered.flushSummaryCache()

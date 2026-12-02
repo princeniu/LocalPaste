@@ -69,7 +69,7 @@ final class CardPreviewCache {
 
     private static func thumbnail(from payload: StoredPasteboardPayload) -> CGImage? {
         for item in payload.items {
-            for representation in item.representations where representation.uti == "public.png" || representation.uti == "public.tiff" {
+            for representation in item.representations where representation.format?.contentType == .image {
                 guard let data = representation.data,
                       let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
                       let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [

@@ -1,116 +1,6 @@
 import Foundation
 import SwiftData
-import AppKit
-
-struct StoredPasteboardRepresentation: Codable {
-    let uti: String
-    let data: Data?
-    let stringValue: String?
-    let filePath: String?
-}
-
-struct StoredPasteboardItem: Codable {
-    let representations: [StoredPasteboardRepresentation]
-}
-
-struct StoredPasteboardPayload: Codable {
-    let items: [StoredPasteboardItem]
-    let plainText: String
-    let displayText: String
-    let contentType: String
-    let filePaths: [String]
-}
-
-enum ClipboardContentType: String {
-    case text
-    case html
-    case richText
-    case image
-    case fileReference
-    case mixed
-
-    var label: String {
-        switch self {
-        case .text: return "文本"
-        case .html: return "网页"
-        case .richText: return "富文本"
-        case .image: return "图片"
-        case .fileReference: return "文件"
-        case .mixed: return "混合内容"
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .text: return "doc.plaintext"
-        case .html: return "doc.richtext"
-        case .richText: return "textformat"
-        case .image: return "photo"
-        case .fileReference: return "doc"
-        case .mixed: return "square.stack.3d.up"
-        }
-    }
-}
-
-@Model
-final class ClipboardEntry {
-    var id: UUID
-    var createdAt: Date
-    var sourceBundleIdentifier: String
-    var sourceName: String
-    var title: String
-    var contentTypeRaw: String
-    var isFavorite: Bool
-    @Attribute(.externalStorage) var payloadData: Data
-    var categoryIDsData: Data
-
-    init(
-        id: UUID = UUID(),
-        createdAt: Date = .now,
-        sourceBundleIdentifier: String = "",
-        sourceName: String = "未知应用",
-        title: String,
-        contentTypeRaw: String,
-        isFavorite: Bool = false,
-        payloadData: Data,
-        categoryIDsData: Data = Data()
-    ) {
-        self.id = id
-        self.createdAt = createdAt
-        self.sourceBundleIdentifier = sourceBundleIdentifier
-        self.sourceName = sourceName
-        self.title = title
-        self.contentTypeRaw = contentTypeRaw
-        self.isFavorite = isFavorite
-        self.payloadData = payloadData
-        self.categoryIDsData = categoryIDsData
-    }
-
-    var contentType: ClipboardContentType {
-        ClipboardContentType(rawValue: contentTypeRaw) ?? .mixed
-    }
-
-    var payload: StoredPasteboardPayload? {
-        try? JSONDecoder().decode(StoredPasteboardPayload.self, from: payloadData)
-    }
-
-    var categoryIDs: [String] {
-        (try? JSONDecoder().decode([String].self, from: categoryIDsData)) ?? []
-    }
-}
-
-@Model
-final class ClipCategory {
-    var id: UUID
-    var name: String
-    var createdAt: Date
-
-    init(id: UUID = UUID(), name: String, createdAt: Date = .now) {
-        self.id = id
-        self.name = name
-        self.createdAt = createdAt
-    }
-}
+import Combine
 
 struct ExcludedApplication: Codable, Hashable, Identifiable {
     let bundleIdentifier: String
@@ -437,10 +327,6 @@ final class ClipboardStore: ObservableObject {
         return excludedApplications.contains { $0.bundleIdentifier == bundleIdentifier }
     }
 
-    func payload(for entry: ClipboardEntry) -> StoredPasteboardPayload? {
-        entry.payload
-    }
-
     func validateAdditionalCapacity(bytes: Int) throws {
         guard bytes > 0 else { return }
         try ClipboardStoragePolicy.validateTotal(existingBytes: storedPayloadBytes,
@@ -448,11 +334,6 @@ final class ClipboardStore: ObservableObject {
     }
 
     func flushSummaryCache() { summaryCache.waitForPendingWrites() }
-
-    func plainText(for entry: ClipboardEntry) -> String? {
-        // Derived indexes accelerate browsing; only original payloads supply pasted text.
-        entry.payload.flatMap { PayloadText.plainText(from: $0) }
-    }
 
     func canPastePlainText(for entry: ClipboardEntry) -> Bool { summaries[entry.id]?.plainText != nil }
 

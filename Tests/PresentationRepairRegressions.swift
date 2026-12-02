@@ -3,6 +3,20 @@ import Carbon.HIToolbox
 import ImageIO
 
 @MainActor func testPresentationRepairs() throws {
+    let unknownType = NSPasteboard.PasteboardType("synthetic.vendor-representation")
+    let original = Data([0, 255, 32])
+    let restored = PasteboardCodec.restore(.init(representations: [
+        .init(uti: unknownType.rawValue, data: original, stringValue: "fallback", filePath: nil)
+    ]))
+    try check(restored.data(forType: unknownType) == original,
+        "restoring an unknown archived format preserves its original bytes")
+    let alternatives: [StoredPasteboardRepresentation] = [
+        .init(uti: "public.url", data: nil, stringValue: "https://example.com", filePath: nil),
+        .init(uti: "public.utf8-plain-text", data: nil, stringValue: "preferred", filePath: nil)
+    ]
+    try check(PayloadText.plainText(from: alternatives) == "preferred",
+        "explicit UTF-8 text takes priority over a URL regardless of representation order")
+
     func html(_ text: String) -> StoredPasteboardRepresentation {
         .init(uti: "public.html", data: Data(text.utf8), stringValue: nil, filePath: nil)
     }

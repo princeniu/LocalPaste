@@ -3,12 +3,10 @@ import libxml2
 
 /// Plain-text extraction never creates a web view or follows HTML resource URLs.
 enum PayloadText {
-    private static let plainTextUTIs = ["public.utf8-plain-text", "public.plain-text", "public.text", "public.url"]
-
     static func plainText(from payload: StoredPasteboardPayload) -> String? {
         if !payload.plainText.isEmpty {
             let hasExplicitText = payload.items.contains { item in
-                item.representations.contains { plainTextUTIs.contains($0.uti) }
+                item.representations.contains { $0.format?.contentType == .text }
             }
             if hasExplicitText || !payload.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return payload.plainText
@@ -20,18 +18,18 @@ enum PayloadText {
     }
 
     static func plainText(from representations: [StoredPasteboardRepresentation]) -> String? {
-        for uti in plainTextUTIs {
-            if let value = representations.first(where: { $0.uti == uti })?.stringValue, !value.isEmpty {
+        for format in PasteboardFormat.plainTextFormats {
+            if let value = representations.first(where: { $0.format == format })?.stringValue, !value.isEmpty {
                 return value
             }
         }
         for representation in representations {
             guard let data = representation.data ?? representation.stringValue?.data(using: .utf8) else { continue }
-            switch representation.uti {
-            case "public.html":
+            switch representation.format {
+            case .html:
                 if let text = htmlText(data) { return text }
-            case "public.rtf", "com.apple.flat-rtfd":
-                let type: NSAttributedString.DocumentType = representation.uti == "public.rtf" ? .rtf : .rtfd
+            case .rtf, .rtfd:
+                let type: NSAttributedString.DocumentType = representation.format == .rtf ? .rtf : .rtfd
                 if let text = try? NSAttributedString(data: data, options: [.documentType: type], documentAttributes: nil).string {
                     let extracted = text.replacingOccurrences(of: "\u{fffc}", with: "")
                     if !extracted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return extracted }
@@ -45,10 +43,10 @@ enum PayloadText {
     /// Honor HTML's declared encoding; unlabelled UTF-8 fragments are common on the pasteboard.
     static func attributedString(from representation: StoredPasteboardRepresentation) -> NSAttributedString? {
         let type: NSAttributedString.DocumentType
-        switch representation.uti {
-        case "public.html": type = .html
-        case "public.rtf": type = .rtf
-        case "com.apple.flat-rtfd": type = .rtfd
+        switch representation.format {
+        case .html: type = .html
+        case .rtf: type = .rtf
+        case .rtfd: type = .rtfd
         default: return nil
         }
         guard let data = representation.data ?? representation.stringValue?.data(using: .utf8) else { return nil }

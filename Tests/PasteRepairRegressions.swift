@@ -39,7 +39,7 @@ import AppKit
         automaticPasteSteps.append("send shortcut")
         return true
     }
-    let coordinator = PasteCoordinator(store: store, environment: environment)
+    let coordinator = PasteCoordinator(environment: environment)
 
     coordinator.paste(entry: entry, plainTextOnly: false, targetApplication: target,
                       prepareForAutomaticPaste: dismissPanel) { feedback = $0 }
@@ -119,7 +119,7 @@ import AppKit
         foregroundReads += 1
         return foregroundReads == 1 ? targetPID : otherPID
     }
-    let switching = PasteCoordinator(store: store, environment: environment)
+    let switching = PasteCoordinator(environment: environment)
     write(board, text: "keep during clipboard snapshot")
     let beforeSnapshot = board.changeCount
     let activationsBeforeSnapshot = activations
@@ -133,14 +133,14 @@ import AppKit
         if foregroundReads == 2 { write(board, text: "new copy during preparation") }
         return targetPID
     }
-    let copying = PasteCoordinator(store: store, environment: environment)
+    let copying = PasteCoordinator(environment: environment)
     copying.paste(entry: entry, plainTextOnly: false, targetApplication: target) { feedback = $0 }
     try check(board.string(forType: .string) == "new copy during preparation" && callbacks.isEmpty && feedback.contains("取消"),
               "a new copy during preparation is preserved instead of overwritten")
 
     environment.frontmostPID = { frontmost }
     frontmost = targetPID
-    let delayed = PasteCoordinator(store: store, environment: environment)
+    let delayed = PasteCoordinator(environment: environment)
     delayed.paste(entry: entry, plainTextOnly: false, targetApplication: target) { feedback = $0 }
     frontmost = otherPID
     let sentBeforeSwitch = sent

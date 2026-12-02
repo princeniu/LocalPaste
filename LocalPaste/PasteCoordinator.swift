@@ -3,9 +3,8 @@ import AppKit
 import ApplicationServices
 
 @MainActor
-final class PasteCoordinator: ObservableObject {
-    @Published private(set) var feedbackMessage: String?
-    @Published private(set) var isPasting = false
+final class PasteCoordinator {
+    private(set) var isPasting = false
 
     struct Environment {
         var pasteboard: NSPasteboard = .general
@@ -24,18 +23,12 @@ final class PasteCoordinator: ObservableObject {
         }
     }
 
-    private let store: ClipboardStore
     private weak var monitor: ClipboardMonitor?
     private let environment: Environment
 
-    init(store: ClipboardStore, monitor: ClipboardMonitor? = nil, environment: Environment = Environment()) {
-        self.store = store
+    init(monitor: ClipboardMonitor? = nil, environment: Environment = Environment()) {
         self.monitor = monitor
         self.environment = environment
-    }
-
-    func attach(monitor: ClipboardMonitor) {
-        self.monitor = monitor
     }
 
     func paste(
@@ -52,7 +45,6 @@ final class PasteCoordinator: ObservableObject {
         isPasting = true
         let finish: (String) -> Void = { [weak self] message in
             self?.isPasting = false
-            self?.feedbackMessage = message
             completion(message)
         }
         guard targetIsCurrent(targetApplication, finish: finish) else { return }
@@ -60,15 +52,15 @@ final class PasteCoordinator: ObservableObject {
         let previousChangeCount = pasteboard.changeCount
         let items: [NSPasteboardItem]
         if plainTextOnly {
-            guard let text = store.plainText(for: entry), !text.isEmpty else {
+            guard let text = entry.plainTextForPaste, !text.isEmpty else {
                 finish("此条目没有可提取的文字，剪贴板未更改。")
                 return
             }
             let item = NSPasteboardItem()
             item.setString(text, forType: .string)
             items = [item]
-        } else if let payload = store.payload(for: entry) {
-            items = payload.items.map(makePasteboardItem)
+        } else if let payload = entry.payload {
+            items = payload.items.map(PasteboardCodec.restore)
         } else {
             finish("无法读取该条目，剪贴板未更改。")
             return
@@ -155,21 +147,6 @@ final class PasteCoordinator: ObservableObject {
             return false
         }
         return true
-    }
-
-    private func makePasteboardItem(_ storedItem: StoredPasteboardItem) -> NSPasteboardItem {
-        let item = NSPasteboardItem()
-        for representation in storedItem.representations {
-            let type = NSPasteboard.PasteboardType(representation.uti)
-            if let data = representation.data {
-                item.setData(data, forType: type)
-            } else if let stringValue = representation.stringValue {
-                item.setString(stringValue, forType: type)
-            } else if representation.uti == "public.file-url", let filePath = representation.filePath {
-                item.setString(URL(fileURLWithPath: filePath).absoluteString, forType: type)
-            }
-        }
-        return item
     }
 
     nonisolated private static func sendCommandV() -> Bool {

@@ -62,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         monitor = ClipboardMonitor(store: store)
-        pasteCoordinator = PasteCoordinator(store: store, monitor: monitor)
+        pasteCoordinator = PasteCoordinator(monitor: monitor)
         panelController = PanelController(store: store, pasteCoordinator: pasteCoordinator, onSettings: { [weak self] in
             self?.openSettings()
         })

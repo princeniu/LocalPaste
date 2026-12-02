@@ -78,7 +78,7 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     let htmlItem = NSPasteboardItem(); htmlItem.setData(Data(html.utf8), forType: .html)
     board.clearContents(); board.writeObjects([htmlItem]); monitor.poll()
     let rich = store.entries[0]
-    try check(store.plainText(for: rich) == "AUDIT & 中文\n\nrich only 😀", "HTML-only extraction decodes Unicode/entities and paragraph boundaries")
+    try check(rich.plainTextForPaste == "AUDIT & 中文\n\nrich only 😀", "HTML-only extraction decodes Unicode/entities and paragraph boundaries")
     let vm = HistoryViewModel(store: store); vm.query = "rich only"
     try check(vm.visibleEntries.first?.id == rich.id && vm.visibleEntries.count == 1, "HTML-only body is searchable")
     let concealed = NSPasteboardItem(); concealed.setString("concealed fixture", forType: .string)
@@ -88,7 +88,7 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     let rtf = try NSAttributedString(string: "RTF 中文").data(from: NSRange(location: 0, length: 6), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
     let rtfItem = NSPasteboardItem(); rtfItem.setData(rtf, forType: .rtf)
     board.clearContents(); board.writeObjects([rtfItem]); monitor.poll()
-    try check(store.plainText(for: store.entries[0]) == "RTF 中文", "RTF plain text stays correct")
+    try check(store.entries[0].plainTextForPaste == "RTF 中文", "RTF plain text stays correct")
     let fileItems = ["/tmp/LocalPaste-a.txt", "/tmp/LocalPaste-b.txt"].map { path -> NSPasteboardItem in
         let item = NSPasteboardItem(); item.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL); return item
     }
@@ -102,7 +102,7 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     environment.activate = { _ in }; environment.frontmostPID = { app.processIdentifier }
     environment.schedule = { callbacks.append($0) }
     environment.sendCommandV = { sent.append(board.string(forType: .string) ?? ""); return true }
-    let paste = PasteCoordinator(store: store, monitor: monitor, environment: environment)
+    let paste = PasteCoordinator(monitor: monitor, environment: environment)
     paste.paste(entry: a, plainTextOnly: false, targetApplication: app) { feedback = $0 }
     paste.paste(entry: b, plainTextOnly: false, targetApplication: app) { _ in }
     try check(callbacks.count == 1 && board.string(forType: .string) == "A", "second paste cannot overwrite in-flight content")
@@ -120,7 +120,7 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
     callbacks.removeFirst()()
     try check(board.pasteboardItems?.count == 2, "normal paste preserves multiple file items")
     environment.isTrusted = { false }
-    let manual = PasteCoordinator(store: store, environment: environment)
+    let manual = PasteCoordinator(environment: environment)
     manual.paste(entry: a, plainTextOnly: false, targetApplication: app) { feedback = $0 }
     try check(feedback.contains("需要辅助功能") && !manual.isPasting && callbacks.isEmpty, "untrusted path copies with manual feedback and no scheduled key")
 }
@@ -242,7 +242,7 @@ func write(_ board: NSPasteboard, text: String) { board.clearContents(); board.s
             }
             var environment = PasteCoordinator.Environment()
             environment.pasteboard = board; environment.isTrusted = { false }; environment.requestPermission = {}
-            panel = PanelController(store: store, pasteCoordinator: PasteCoordinator(store: store, environment: environment), onSettings: { [weak self] in self?.showSettings() })
+            panel = PanelController(store: store, pasteCoordinator: PasteCoordinator(environment: environment), onSettings: { [weak self] in self?.showSettings() })
             let menu = NSMenu(), submenu = NSMenu(), root = NSMenuItem(); root.submenu = submenu; menu.addItem(root)
             for (title, selector, key) in [("打开历史",#selector(showHistory),"h"),("删除首条人工样例",#selector(deleteFixture),"d"),("设置",#selector(showSettings),","),("退出验证副本",#selector(quit),"q")] {
                 let item = NSMenuItem(title: title, action: selector, keyEquivalent: key); item.target = self; submenu.addItem(item)
