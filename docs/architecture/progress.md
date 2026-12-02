@@ -45,3 +45,7 @@
 - 本机编译检查覆盖 32 个生产 Swift 文件，按 31 个逻辑单元逐个核对其依赖。临时源码副本分别引入类型环、越界授权、直接事务写入、推断得到的模型上下文及反向调用 UI 函数，五种反例都被拒绝。
 - 本机 Release 已对照基线 plist，核对正式 Bundle ID、可执行文件、系统版本、备份关联以及 arm64 和 x86_64。抽取构建清单后，产品源文件与二进制的 SHA-256 均相符。
 - 本次工作在隔离分支完成。需要登录、系统授权或实际硬件的日用验收沿用项目的[验证记录](../verification/STATUS.md)。发行流程仍单独处理签名、公证和安装。
+
+## 展示工具复核
+
+全库调用方复核发现 RenderCover 和 RenderDemo 也使用 HistoryView。两个入口已迁到 HistoryFilter 和 CapturePreferences，共用 PortfolioFixture 的内存数据与原生窗口渲染。CI 在独立临时目录验证封面及中英文各八帧。现有 PNG 和视频文件保持原版本。

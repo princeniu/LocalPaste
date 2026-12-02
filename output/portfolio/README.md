@@ -10,7 +10,9 @@
 
 - `clipmori-cover.png`: portfolio cover created using the built-in image_gen tool.
 - `clipmori-real-ui.png`: current production HistoryView rendered with synthetic data and an in-memory SwiftData store. No personal clipboard was read. Actions are inactive in the rendering harness.
-- `RenderCover.swift`: isolated source for reproducing the UI render, compiled alongside product sources without LocalPasteApp.swift.
+- `RenderCover.swift`: isolated source for reproducing the UI render, compiled with PortfolioFixture.swift alongside product sources without LocalPasteApp.swift.
 - `prompt.txt`: exact image generation prompt.
 
 The cover is an AI-composited presentation image. The standalone UI render is the source of truth for pixel-accurate interface details.
+
+From the repository root, run `scripts/run-regressions.sh --portfolio` to build and execute both native renderers with synthetic data. The script writes one cover and 16 demo frames into a fresh temporary directory and reports its path. Both standalone entry points still default to the paths above when invoked without an output directory.

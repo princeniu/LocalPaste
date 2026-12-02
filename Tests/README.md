@@ -35,6 +35,8 @@ UX 回归覆盖搜索 Enter／⇧Enter、输入法组字保护、Esc、⌘F、�
 
 架构和格式回归另覆盖 v1 JSON 字段与摘要、未知 UTI 恢复、跨库预览、写后刷新失败、只读库额度回滚以及不同面板间的卡片缓存隔离。
 
+`scripts/run-regressions.sh --portfolio` 单独编译两个作品集渲染入口，用内存历史库生成一张历史面板封面和 16 张中英文场景。它会验证 PNG 尺寸比例及各帧的文件摘要，产物放在临时输出目录。CI 使用独立的 macOS runner 执行这一步。
+
 ## 手工界面验收边界
 
 上述隔离说明适用于 `Tests/RegressionMain.swift` 回归入口。`docs/verification/` 下的 Python 脚本属于另一条手工验收链：它们按名称定位正在运行的 LocalPaste，使用通用剪贴板，向系统发送键鼠事件，并会激活 TextEdit。人工样例只描述输入内容，不表示与真实应用、剪贴板或历史库隔离；不要在自动检查中导入或运行这些脚本。

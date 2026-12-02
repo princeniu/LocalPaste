@@ -25,6 +25,8 @@ jobs:
         run: command -v xcodegen >/dev/null || brew install xcodegen
       - name: Run isolated regressions
         run: scripts/run-regressions.sh
+      - name: Render synthetic portfolio fixtures
+        run: scripts/run-regressions.sh --portfolio
       - name: Build Release
         env:
           LOCALPASTE_BUILD_OUTPUT: ${{ runner.temp }}/LocalPasteRelease

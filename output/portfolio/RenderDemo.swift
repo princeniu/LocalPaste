@@ -1,64 +1,45 @@
 import AppKit
 import SwiftUI
-import SwiftData
 
-@main struct RenderDemo {
- @MainActor static func main() throws {
-  let app = NSApplication.shared
-  app.setActivationPolicy(.prohibited)
-  app.appearance = NSAppearance(named: .aqua)
-  let icon = NSImage(contentsOfFile: "LocalPaste/Assets.xcassets/BrandIcon.imageset/brand-icon@2x.png")!
-  icon.setName("BrandIcon")
-  let container = try ModelContainer(for: ClipboardEntry.self, ClipCategory.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-  let suite = "ClipmoriPortfolio.\(UUID())"
-  let defaults = UserDefaults(suiteName: suite)!
-  defer { defaults.removePersistentDomain(forName: suite) }
-  let store = ClipboardStore(modelContainer: container, defaults: defaults)
-  for (title, body, source) in [
-   ("A little less friction.", "Small tools. Thoughtful details.\nMake room for the work that matters.", "备忘录"),
-   ("周五设计回顾", "检查搜索与键盘操作\n整理界面细节\n记录下一次迭代的想法", "备忘录"),
-   ("Apple Design Resources", "https://developer.apple.com/design/resources/", "Safari"),
-   ("灵感，随手留下。", "好的想法不必一次写完。\n先复制下来，需要时再找回。", "TextEdit")
-  ] {
-   let payload = StoredPasteboardPayload(items: [.init(representations: [.init(uti: "public.utf8-plain-text", data: Data(body.utf8), stringValue: body, filePath: nil)])], plainText: body, displayText: body, contentType: "text", filePaths: [])
-   _ = store.addEntry(payload: payload, sourceBundleIdentifier: "portfolio.sample", sourceName: source, title: title)
-  }
-  _ = store.addCategory(named: "工作")
-  _ = store.addCategory(named: "灵感")
-  if let entry = store.entries.last { store.toggleFavorite(entry) }
-  let model = HistoryViewModel(store: store)
-  model.ensureSelection()
-  let output = URL(fileURLWithPath: "output/portfolio/demo-frames")
-  try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-  let texts = [
-   ["随手复制，随时找回。", "浏览之前复制的内容", "输入关键词", "输入关键词", "找到需要的内容", "预览完整内容", "收藏常用内容", "拾贴 · Clipmori"],
-   ["Copy now. Find it later.", "Browse earlier clips", "Search your history", "Search your history", "Find the clip you need", "Preview the full content", "Keep favorites close", "Clipmori"]
-  ]
-  for (language, captions) in zip(["zh", "en"], texts) {
-   for step in 0..<8 {
-    model.selectedCategoryID = step == 6 ? "favorites" : nil
-    model.query = step == 2 ? "A" : step == 3 ? "App" : (step == 4 || step == 5) ? "Apple" : ""
-    model.ensureSelection()
-    let preview = step == 5 ? model.selectedEntry : nil
-    let scene = DemoScene(model: model, store: store, title: captions[step], language: language, step: step, preview: preview)
-    let view = NSHostingView(rootView: scene)
-    let window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 960,height: 540), styleMask: [.borderless], backing: .buffered, defer: false)
-    window.contentView = view
-    view.frame = NSRect(x: 0,y: 0,width: 960,height: 540)
-    view.layoutSubtreeIfNeeded()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
-    let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-    view.cacheDisplay(in: view.bounds, to: rep)
-    try rep.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent(String(format: "%@-%02d.png", language, step)))
-   }
-  }
-  print("Rendered bilingual demo scenes from actual HistoryView and PreviewView")
- }
+@main
+struct RenderDemo {
+    @MainActor static func main() throws {
+        try PortfolioFixture.render { fixture, directory in
+            let output = directory.appendingPathComponent("demo-frames", isDirectory: true)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+            let texts = [
+                ["随手复制，随时找回。", "浏览之前复制的内容", "输入关键词", "输入关键词", "找到需要的内容", "预览完整内容", "收藏常用内容", "拾贴 · Clipmori"],
+                ["Copy now. Find it later.", "Browse earlier clips", "Search your history", "Search your history", "Find the clip you need", "Preview the full content", "Keep favorites close", "Clipmori"]
+            ]
+            for (language, captions) in zip(["zh", "en"], texts) {
+                for (step, title) in captions.enumerated() {
+                    let model = fixture.model
+                    model.filter = step == 6 ? .favorites : .all
+                    switch step {
+                    case 2: model.query = "A"
+                    case 3: model.query = "App"
+                    case 4, 5: model.query = "Apple"
+                    default: model.query = ""
+                    }
+                    model.ensureSelection()
+                    guard let selected = model.selectedEntry,
+                          !(step == 4 || step == 5) || selected.title == "Apple Design Resources",
+                          step != 6 || (model.visibleEntries.count == 1 && selected.isFavorite) else {
+                        throw PortfolioRenderError.missingScene(step)
+                    }
+                    let scene = DemoScene(fixture: fixture, title: title, language: language, step: step,
+                        preview: step == 5 ? selected : nil)
+                    try PortfolioFixture.write(scene, size: NSSize(width: 960, height: 540), settling: 0.15,
+                        to: output.appendingPathComponent(String(format: "%@-%02d.png", language, step)))
+                }
+            }
+        }
+        print("Rendered bilingual demo scenes from actual HistoryView and PreviewView")
+    }
 }
 
 struct DemoScene: View {
- let model: HistoryViewModel
- let store: ClipboardStore
+ let fixture: PortfolioFixture
  let title: String
  let language: String
  let step: Int
@@ -82,7 +63,7 @@ struct DemoScene: View {
      if let preview {
       PreviewView(entry: preview).frame(width: 680, height: 420).scaleEffect(0.68).frame(width: 820, height: 286)
      } else {
-      HistoryView(viewModel: model, store: store, onPaste: {_,_ in}, onClose: {}, onSettings: {})
+      fixture.history
        .frame(width: 1080, height: 344).scaleEffect(0.76).frame(width: 820, height: 262)
      }
     }.shadow(color: .black.opacity(0.12), radius: 12, y: 8)
